@@ -13,9 +13,12 @@ enum PrinterDiscovery {
         var result: [String: [String: String]] = [:]
         for index in 0..<CFArrayGetCount(list) {
             // PrintCore stores opaque PMPrinter references in this CFArray.
+            // Note: As of macOS 27.0 SDK (Swift 6.4), PMPrinterGetName and PMPrinterGetID
+            // return CFString? directly (toll-free bridged), NOT Unmanaged<CFString>?.
+            // Do NOT call .takeUnretainedValue() — CFString is not Unmanaged.
             let printer = unsafeBitCast(CFArrayGetValueAtIndex(list, index), to: PMPrinter.self)
-            guard let name = PMPrinterGetName(printer)?.takeUnretainedValue(),
-                  let queueName = PMPrinterGetID(printer)?.takeUnretainedValue() else {
+            guard let name = PMPrinterGetName(printer),
+                  let queueName = PMPrinterGetID(printer) else {
                 continue
             }
             var metadata = ["queueName": queueName as String]
