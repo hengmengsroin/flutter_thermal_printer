@@ -7,6 +7,7 @@ import 'dart:developer';
 // switch once the example can require that Flutter version.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_thermal_printer/flutter_thermal_printer.dart';
 
@@ -26,6 +27,10 @@ class _MyAppState extends State<MyApp> {
 
   String _ip = '192.168.0.100';
   String _port = '9100';
+  String _webService = '';
+  String _webCharacteristic = '';
+  String? _webStatus;
+  bool _webChoosing = false;
 
   List<Printer> printers = [];
 
@@ -36,17 +41,52 @@ class _MyAppState extends State<MyApp> {
     await _devicesStreamSubscription?.cancel();
     _devicesStreamSubscription = _flutterThermalPrinterPlugin.devicesStream
         .listen((List<Printer> event) {
-      setState(() {
-        printers = event;
-        printers.removeWhere(
-            (element) => element.name == null || element.name == '');
-      });
+          setState(() {
+            printers = event;
+            printers.removeWhere(
+              (element) => element.name == null || element.name == '',
+            );
+          });
+        });
+    await _flutterThermalPrinterPlugin.getPrinters(
+      connectionTypes: [
+        ConnectionType.USB,
+        ConnectionType.BLE,
+        ConnectionType.NETWORK,
+      ],
+    );
+  }
+
+  Future<void> chooseWebBluetoothPrinter() async {
+    if (_webChoosing) return;
+    if (_webService.trim().isEmpty) {
+      setState(() => _webStatus = 'Enter the printer GATT service UUID first.');
+      return;
+    }
+    setState(() {
+      _webChoosing = true;
+      _webStatus = null;
     });
-    await _flutterThermalPrinterPlugin.getPrinters(connectionTypes: [
-      ConnectionType.USB,
-      ConnectionType.BLE,
-      ConnectionType.NETWORK,
-    ]);
+    try {
+      final printer = await _flutterThermalPrinterPlugin
+          .requestWebBluetoothPrinter(
+            serviceUuid: _webService.trim(),
+            writeCharacteristicUuid: _webCharacteristic.trim().isEmpty
+                ? null
+                : _webCharacteristic.trim(),
+          );
+      if (!mounted) return;
+      setState(
+        () => _webStatus = printer == null
+            ? 'No printer selected.'
+            : 'Selected ${printer.name}. Tap the list entry to connect.',
+      );
+    } catch (e) {
+      if (mounted)
+        setState(() => _webStatus = 'Bluetooth selection failed: $e');
+    } finally {
+      if (mounted) setState(() => _webChoosing = false);
+    }
   }
 
   @override
@@ -79,76 +119,96 @@ class _MyAppState extends State<MyApp> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(
-                'NETWORK',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                initialValue: _ip,
-                decoration: const InputDecoration(
-                  labelText: 'Enter IP Address',
+              if (!kIsWeb) ...[
+                Text('NETWORK', style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 12),
+                TextFormField(
+                  initialValue: _ip,
+                  decoration: const InputDecoration(
+                    labelText: 'Enter IP Address',
+                  ),
+                  onChanged: (value) {
+                    _ip = value;
+                  },
                 ),
-                onChanged: (value) {
-                  _ip = value;
-                },
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                initialValue: _port,
-                decoration: const InputDecoration(
-                  labelText: 'Enter Port',
+                const SizedBox(height: 12),
+                TextFormField(
+                  initialValue: _port,
+                  decoration: const InputDecoration(labelText: 'Enter Port'),
+                  onChanged: (value) {
+                    _port = value;
+                  },
                 ),
-                onChanged: (value) {
-                  _port = value;
-                },
-              ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: () async {
-                        final service = FlutterThermalPrinterNetwork(
-                          _ip,
-                          port: int.parse(_port),
-                        );
-                        await service.connect();
-                        final profile = await CapabilityProfile.load();
-                        final generator = Generator(PaperSize.mm80, profile);
-                        List<int> bytes = [];
-                        if (context.mounted) {
-                          bytes = await FlutterThermalPrinter.instance
-                              .screenShotWidget(
-                            context,
-                            generator: generator,
-                            widget: receiptWidget("Network"),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          final service = FlutterThermalPrinterNetwork(
+                            _ip,
+                            port: int.parse(_port),
                           );
-                          bytes += generator.cut();
+                          await service.connect();
+                          final profile = await CapabilityProfile.load();
+                          final generator = Generator(PaperSize.mm80, profile);
+                          List<int> bytes = [];
+                          if (context.mounted) {
+                            bytes = await FlutterThermalPrinter.instance
+                                .screenShotWidget(
+                                  context,
+                                  generator: generator,
+                                  widget: receiptWidget("Network"),
+                                );
+                            bytes += generator.cut();
+                            await service.printTicket(bytes);
+                          }
+                          await service.disconnect();
+                        },
+                        child: const Text('Test network printer'),
+                      ),
+                    ),
+                    const SizedBox(width: 22),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          final service = FlutterThermalPrinterNetwork(
+                            _ip,
+                            port: int.parse(_port),
+                          );
+                          await service.connect();
+                          final bytes = await _generateReceipt();
                           await service.printTicket(bytes);
-                        }
-                        await service.disconnect();
-                      },
-                      child: const Text('Test network printer'),
+                          await service.disconnect();
+                        },
+                        child: const Text('Test network printer widget'),
+                      ),
                     ),
+                  ],
+                ),
+              ] else ...[
+                const Text(
+                  'Web Bluetooth: HTTPS and a supported browser required.',
+                ),
+                TextFormField(
+                  decoration: const InputDecoration(
+                    labelText: 'Printer service UUID',
                   ),
-                  const SizedBox(width: 22),
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: () async {
-                        final service = FlutterThermalPrinterNetwork(_ip,
-                            port: int.parse(_port));
-                        await service.connect();
-                        final bytes = await _generateReceipt();
-                        await service.printTicket(bytes);
-                        await service.disconnect();
-                      },
-                      child: const Text('Test network printer widget'),
-                    ),
+                  onChanged: (value) => _webService = value,
+                ),
+                TextFormField(
+                  decoration: const InputDecoration(
+                    labelText: 'Write characteristic UUID (optional)',
                   ),
-                ],
-              ),
+                  onChanged: (value) => _webCharacteristic = value,
+                ),
+                ElevatedButton(
+                  onPressed: _webChoosing ? null : chooseWebBluetoothPrinter,
+                  child: const Text('Choose Bluetooth printer'),
+                ),
+                if (_webStatus != null) Text(_webStatus!),
+              ],
               const SizedBox(height: 12),
               const Divider(),
               const SizedBox(height: 22),
@@ -188,16 +248,19 @@ class _MyAppState extends State<MyApp> {
                     return ListTile(
                       onTap: () async {
                         if (printers[index].isConnected ?? false) {
-                          await _flutterThermalPrinterPlugin
-                              .disconnect(printers[index]);
+                          await _flutterThermalPrinterPlugin.disconnect(
+                            printers[index],
+                          );
                         } else {
-                          await _flutterThermalPrinterPlugin
-                              .connect(printers[index]);
+                          await _flutterThermalPrinterPlugin.connect(
+                            printers[index],
+                          );
                         }
                       },
                       title: Text(printers[index].name ?? 'No Name'),
                       subtitle: Text(
-                          "Connected: ${printers[index].isConnected ?? false} Via ${printers[index].connectionTypeString}"),
+                        "Connected: ${printers[index].isConnected ?? false} Via ${printers[index].connectionTypeString}",
+                      ),
                       trailing: IconButton(
                         icon: const Icon(Icons.connect_without_contact),
                         onPressed: () async {
@@ -246,11 +309,7 @@ class _MyAppState extends State<MyApp> {
     );
     bytes += generator.hr();
     bytes += generator.row([
-      PosColumn(
-        text: 'Item',
-        width: 6,
-        styles: const PosStyles(bold: true),
-      ),
+      PosColumn(text: 'Item', width: 6, styles: const PosStyles(bold: true)),
       PosColumn(
         text: 'Price',
         width: 6,
@@ -261,31 +320,30 @@ class _MyAppState extends State<MyApp> {
     bytes += generator.row([
       PosColumn(text: 'Apple', width: 6),
       PosColumn(
-          text: '\$1.00',
-          width: 6,
-          styles: const PosStyles(align: PosAlign.right)),
+        text: '\$1.00',
+        width: 6,
+        styles: const PosStyles(align: PosAlign.right),
+      ),
     ]);
     bytes += generator.row([
       PosColumn(text: 'Banana', width: 6),
       PosColumn(
-          text: '\$0.50',
-          width: 6,
-          styles: const PosStyles(align: PosAlign.right)),
+        text: '\$0.50',
+        width: 6,
+        styles: const PosStyles(align: PosAlign.right),
+      ),
     ]);
     bytes += generator.row([
       PosColumn(text: 'Orange', width: 6),
       PosColumn(
-          text: '\$0.75',
-          width: 6,
-          styles: const PosStyles(align: PosAlign.right)),
+        text: '\$0.75',
+        width: 6,
+        styles: const PosStyles(align: PosAlign.right),
+      ),
     ]);
     bytes += generator.hr();
     bytes += generator.row([
-      PosColumn(
-        text: 'Total',
-        width: 6,
-        styles: const PosStyles(bold: true),
-      ),
+      PosColumn(text: 'Total', width: 6, styles: const PosStyles(bold: true)),
       PosColumn(
         text: '\$2.25',
         width: 6,
@@ -300,9 +358,7 @@ class _MyAppState extends State<MyApp> {
     bytes += generator.feed(2);
     bytes += generator.text(
       'Thank you for your purchase!',
-      styles: const PosStyles(
-        align: PosAlign.center,
-      ),
+      styles: const PosStyles(align: PosAlign.center),
     );
 
     bytes += generator.cut();
@@ -355,8 +411,11 @@ class _MyAppState extends State<MyApp> {
   }
 }
 
-Widget _buildReceiptRow(String leftText, String rightText,
-    {bool isBold = false}) {
+Widget _buildReceiptRow(
+  String leftText,
+  String rightText, {
+  bool isBold = false,
+}) {
   return Padding(
     padding: const EdgeInsets.symmetric(vertical: 4.0),
     child: Row(
@@ -365,14 +424,16 @@ Widget _buildReceiptRow(String leftText, String rightText,
         Text(
           leftText,
           style: TextStyle(
-              fontSize: 16,
-              fontWeight: isBold ? FontWeight.bold : FontWeight.normal),
+            fontSize: 16,
+            fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+          ),
         ),
         Text(
           rightText,
           style: TextStyle(
-              fontSize: 16,
-              fontWeight: isBold ? FontWeight.bold : FontWeight.normal),
+            fontSize: 16,
+            fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+          ),
         ),
       ],
     ),

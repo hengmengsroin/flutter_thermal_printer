@@ -3,7 +3,8 @@
 <img src="https://res.cloudinary.com/daagzbhsu/image/upload/v1735536729/vxobf0gilq0pixfsnjw1.png" />
 
 Print ESC/POS receipts on thermal printers over Bluetooth Low Energy, USB and
-the network, from Android, iOS, macOS and Windows.
+the network, from Android, iOS, macOS and Windows. Experimental Web Bluetooth
+support is available in compatible browsers.
 
 ## Buy Me A Coffee
 If you find this project helpful and want to support its development, you can buy me a coffee:
@@ -12,15 +13,15 @@ If you find this project helpful and want to support its development, you can bu
 
 ## What works where
 
-| Connection                          | Android | iOS | macOS | Windows |
-| ----------------------------------- | :-----: | :-: | :---: | :-----: |
-| Bluetooth Low Energy                | ✅      | ✅  | ✅    | ✅      |
-| USB                                 | ✅      |     | ✅ ¹  | ✅ ¹    |
-| Network (raw TCP, port 9100)        | ✅      | ✅  | ✅    | ✅      |
-| Installed network print queues      |         |     | ✅ ¹  | ✅ ¹    |
+| Connection                          | Android | iOS | macOS | Windows | Web |
+| ----------------------------------- | :-----: | :-: | :---: | :-----: | :-: |
+| Bluetooth Low Energy                | ✅      | ✅  | ✅    | ✅      | Experimental ² |
+| USB                                 | ✅      |     | ✅ ¹  | ✅ ¹    | |
+| Network (raw TCP, port 9100)        | ✅      | ✅  | ✅    | ✅      | |
+| Installed network print queues      |         |     | ✅ ¹  | ✅ ¹    | |
 
-Every row supports scanning (except raw network, see below), `connect`,
-`printData` and `printWidget`.
+Each supported native row supports scanning (except raw network, see below),
+`connect`, `printData` and `printWidget`. Web uses a user-initiated device chooser.
 
 - **Bluetooth means BLE only.** Many cheap printers speak only Classic
   Bluetooth (SPP); they never appear in a scan.
@@ -86,6 +87,41 @@ Add the same `NSBluetoothAlwaysUsageDescription` key to
 ### Windows
 
 Install the printer in Windows with its driver. Nothing else is needed.
+
+### Web (² experimental)
+
+- Use HTTPS or a secure localhost origin, with the browser's Web Bluetooth
+  API available (for example supported Chrome/Edge platforms). Safari on iOS
+  and Firefox do not generally expose this API; Classic Bluetooth SPP is not
+  Web Bluetooth. No raw TCP sockets or OS print-queue discovery in browsers.
+- Select a printer by calling the new chooser directly from a user click,
+  not during app initialization or after waiting on another operation. Supply
+  its documented BLE GATT service UUID. When the service exposes multiple
+  writable characteristics, supply the exact print characteristic UUID.
+- Browser IDs are opaque and case-sensitive, not MAC addresses. Select the
+  printer again after page reload; `getPrinters()` refreshes selected devices,
+  does not open a chooser, and does not discover unapproved nearby devices.
+- The standard `connect`, `disconnect`, `printData` and `printWidget` API
+  applies to a selected BLE printer. Default chunks are 20 bytes because Web
+  Bluetooth does not expose MTU negotiation; override only with a tested
+  value (maximum 512). A failed or uncertain transfer is not retried.
+
+```dart
+// In the onPressed of an Add Bluetooth Printer button:
+final printer = await thermal.requestWebBluetoothPrinter(
+  serviceUuid: documentedPrinterServiceUuid,
+  writeCharacteristicUuid: documentedPrinterWriteUuid,
+);
+if (printer != null && await thermal.connect(printer)) {
+  final complete = await thermal.printData(printer, preparedBytes);
+  // A completed transfer does not prove that paper was printed.
+}
+```
+
+Handle picker cancellation and unsupported browser errors in your UI. The
+browser controls permission delegation in embedded contexts. See the
+[Chrome Web Bluetooth guide](https://developer.chrome.com/docs/capabilities/bluetooth).
+Physical browser/printer interoperability is not implied by virtual tests.
 
 ## Quick start
 

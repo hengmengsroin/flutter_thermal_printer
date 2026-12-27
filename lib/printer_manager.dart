@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:developer';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:universal_ble/universal_ble.dart';
 
@@ -58,10 +59,97 @@ class PrinterManager {
   Set<ConnectionType> _scanConnectionTypes = ConnectionType.values.toSet();
   int _queueScanGeneration = 0;
 
+  // Browser device IDs are opaque, case-sensitive tokens. A chooser grants
+  // access only to the requested GATT service, for this browser session.
+  final Map<String, ({String service, String? characteristic})>
+  _webBleSelections = {};
+  final Map<String, int> _webBleConnectionGenerations = {};
+  bool _webBleChooserPending = false;
+  int _webBleChooserGeneration = 0;
+
+  /// Must be invoked directly from a user gesture on a secure browser origin.
+  /// Pass the printer's documented GATT service and (if not unique) writable
+  /// characteristic. No scan or chooser runs automatically.
+  Future<Printer?> requestWebBluetoothPrinter({
+    required String serviceUuid,
+    String? writeCharacteristicUuid,
+  }) async {
+    if (!kIsWeb) {
+      throw UnsupportedError('Web Bluetooth requires a browser');
+    }
+    if (_webBleChooserPending) {
+      throw StateError('A browser printer chooser is already open');
+    }
+    final service = BleUuidParser.string(serviceUuid);
+    final characteristic = writeCharacteristicUuid == null
+        ? null
+        : BleUuidParser.string(writeCharacteristicUuid);
+    _webBleChooserPending = true;
+    final generation = ++_webBleChooserGeneration;
+    try {
+      // No asynchronous work before the chooser: the user gesture is required.
+      final device = await UniversalBle.requestDevice(
+        // Some printers do not advertise their GATT service UUID. Grant
+        // the exact service without filtering advertisements.
+
+        platformConfig: PickerPlatformConfig(
+          web: WebOptions(optionalServices: [service]),
+        ),
+      );
+      if (generation != _webBleChooserGeneration) {
+        return null;
+      }
+      if (device.deviceId.isEmpty) {
+        return null;
+      }
+      final address = device.deviceId;
+      final connected = await _isBleDeviceConnected(address);
+      if (generation != _webBleChooserGeneration) {
+        return null;
+      }
+      final previous = _webBleSelections[address];
+      if (connected &&
+          previous != null &&
+          (previous.service != service ||
+              previous.characteristic != characteristic)) {
+        throw StateError(
+          'Disconnect this printer before changing its GATT target',
+        );
+      }
+      _webBleSelections[address] = (
+        service: service,
+        characteristic: characteristic,
+      );
+      _bleWriteTargets.remove(address);
+      final printer = Printer(
+        address: address,
+        name: _normalizeDeviceName(device.name) ?? 'Bluetooth printer',
+        connectionType: ConnectionType.BLE,
+        isConnected: connected,
+        services: device.services,
+        serviceData: device.serviceData,
+        manufacturerDataList: device.manufacturerDataList,
+      );
+      _updateOrAddPrinter(printer);
+      return printer;
+    } finally {
+      _webBleChooserPending = false;
+    }
+  }
+
+  bool _isSelectedWebBle(Printer printer) =>
+      !printer.isSystemPrinter &&
+      printer.connectionType == ConnectionType.BLE &&
+      _webBleSelections.containsKey(printer.address);
+
+  bool _isSupportedWebPrinter(Printer printer) => _isSelectedWebBle(printer);
+
   /// macOS and Windows print queues go through the OS spooler, whatever
   /// their connection type.
   bool _usesSystemQueue(Printer printer) =>
-      (Platform.isMacOS || Platform.isWindows) && printer.isSystemPrinter;
+      !kIsWeb &&
+      (Platform.isMacOS || Platform.isWindows) &&
+      printer.isSystemPrinter;
 
   /// One client per raw network printer address.
   final Map<String, FlutterThermalPrinterNetwork> _networkClients = {};
@@ -69,6 +157,9 @@ class PrinterManager {
   /// The client for a raw network printer whose address is `host` or
   /// `host:port`; port 9100 when none is given.
   FlutterThermalPrinterNetwork? _networkClient(Printer printer) {
+    if (kIsWeb) {
+      return null;
+    }
     final address = printer.address ?? '';
     if (_networkClients[address] case final client?) {
       return client;
@@ -102,6 +193,12 @@ class PrinterManager {
 
   /// Optimized stop scanning with better resource cleanup
   Future<void> stopScan({bool stopBle = true, bool stopUsb = true}) async {
+    if (kIsWeb) {
+      if (stopBle) {
+        _webBleChooserGeneration++;
+      }
+      return;
+    }
     try {
       if (stopBle) {
         await _stopBleStateSync();
@@ -121,7 +218,18 @@ class PrinterManager {
 
   /// Stops scanning. The manager is a singleton, so it stays usable and
   /// [devicesStream] stays open.
-  Future<void> dispose() => stopScan();
+  Future<void> dispose() async {
+    await stopScan();
+    if (kIsWeb) {
+      // Keep browser-selected identities; stop observers until next use.
+      await _stopBleStateSync();
+      _bleWriteTargets.clear();
+      for (final address in _webBleSelections.keys) {
+        _webBleConnectionGenerations[address] =
+            (_webBleConnectionGenerations[address] ?? 0) + 1;
+      }
+    }
+  }
 
   /// Connect to a printer device
   ///
@@ -135,6 +243,9 @@ class PrinterManager {
     @Deprecated('Use connectionTimeout instead.')
     Duration? connectionStabilizationDelay,
   }) async {
+    if (kIsWeb && !_isSupportedWebPrinter(device)) {
+      return false;
+    }
     if (_usesSystemQueue(device) ||
         device.connectionType == ConnectionType.USB) {
       if (Platform.isWindows) {
@@ -185,6 +296,9 @@ class PrinterManager {
 
   /// Check if a device is connected
   Future<bool> isConnected(Printer device) async {
+    if (kIsWeb && !_isSupportedWebPrinter(device)) {
+      return false;
+    }
     if (_usesSystemQueue(device) ||
         device.connectionType == ConnectionType.USB) {
       if (Platform.isWindows) {
@@ -210,6 +324,14 @@ class PrinterManager {
 
   /// Disconnect from a printer device
   Future<void> disconnect(Printer device) async {
+    if (kIsWeb) {
+      if (!_isSupportedWebPrinter(device)) {
+        return;
+      }
+      final address = device.address!;
+      _webBleConnectionGenerations[address] =
+          (_webBleConnectionGenerations[address] ?? 0) + 1;
+    }
     if (device.connectionType == ConnectionType.BLE) {
       try {
         if (device.address != null) {
@@ -251,11 +373,42 @@ class PrinterManager {
     if (chunkSize != null && chunkSize < 1) {
       throw ArgumentError.value(chunkSize, 'chunkSize', 'must be at least 1');
     }
+    if (kIsWeb &&
+        (!_isSupportedWebPrinter(printer) ||
+            _findBlePrinter(printer.address!)?.isConnected != true ||
+            bytes.isEmpty)) {
+      return false;
+    }
+    if (kIsWeb && chunkSize != null && chunkSize > 512) {
+      throw ArgumentError.value(
+        chunkSize,
+        'chunkSize',
+        'maximum Web BLE write is 512 bytes',
+      );
+    }
+    // A queued web job belongs to the connection that admitted it. Never
+    // silently send it on a later reconnection.
+    final generation = kIsWeb
+        ? _webBleConnectionGenerations[printer.address] ?? 0
+        : null;
+    final data = kIsWeb ? List<int>.unmodifiable(bytes) : bytes;
+    if (kIsWeb && data.any((value) => value < 0 || value > 255)) {
+      throw ArgumentError('Print bytes must be in the range 0..255');
+    }
     final key = '${printer.connectionType?.name}|${printer.address}';
-    final job = (_printQueues[key] ?? Future<void>.value()).then(
-      (_) =>
-          _sendData(printer, bytes, longData: longData, chunkSize: chunkSize),
-    );
+    final job = (_printQueues[key] ?? Future<void>.value()).then<bool>((_) {
+      if (kIsWeb &&
+          generation != (_webBleConnectionGenerations[printer.address] ?? 0)) {
+        return false;
+      }
+      return _sendData(
+        printer,
+        data,
+        longData: longData,
+        chunkSize: chunkSize,
+        webGeneration: generation,
+      );
+    });
     // The tail never fails, so one broken job cannot stall the queue.
     final tail = job.then<void>((_) {}, onError: (_) {});
     _printQueues[key] = tail;
@@ -276,7 +429,11 @@ class PrinterManager {
     List<int> bytes, {
     required bool longData,
     int? chunkSize,
+    int? webGeneration,
   }) async {
+    if (kIsWeb && !_isSupportedWebPrinter(printer)) {
+      return false;
+    }
     if (_usesSystemQueue(printer) ||
         printer.connectionType == ConnectionType.USB) {
       try {
@@ -294,6 +451,9 @@ class PrinterManager {
       }
     } else if (printer.connectionType == ConnectionType.BLE) {
       try {
+        if (kIsWeb && !await _isBleDeviceConnected(printer.address!)) {
+          return false;
+        }
         final target = await _bleWriteTarget(printer);
         if (target == null) {
           log('No write characteristic found');
@@ -307,14 +467,28 @@ class PrinterManager {
             i + maxChunkSize > bytes.length ? bytes.length : i + maxChunkSize,
           );
 
-          await target.characteristic.write(Uint8List.fromList(chunk));
+          if (kIsWeb &&
+              webGeneration !=
+                  (_webBleConnectionGenerations[printer.address] ?? 0)) {
+            return false;
+          }
+          await target.characteristic.write(
+            Uint8List.fromList(chunk),
+            withResponse:
+                !kIsWeb ||
+                target.characteristic.properties.contains(
+                  CharacteristicProperty.write,
+                ),
+          );
 
           // Small delay between chunks to avoid overwhelming the device
           if (longData) {
             await Future<void>.delayed(const Duration(milliseconds: 10));
           }
         }
-        return true;
+        return !kIsWeb ||
+            webGeneration ==
+                (_webBleConnectionGenerations[printer.address] ?? 0);
       } catch (e) {
         // Negotiate again next time in case the connection changed under us.
         _bleWriteTargets.remove(printer.address);
@@ -349,7 +523,46 @@ class PrinterManager {
     if (cached != null) {
       return cached;
     }
+    final generation = kIsWeb
+        ? _webBleConnectionGenerations[address] ?? 0
+        : null;
     final services = await printer.discoverServices();
+
+    if (kIsWeb) {
+      if (generation != (_webBleConnectionGenerations[address] ?? 0)) {
+        return null;
+      }
+      final selection = _webBleSelections[address];
+      if (selection == null) {
+        return null;
+      }
+      final candidates = <BleCharacteristic>[
+        for (final service in services)
+          if (BleUuidParser.compareStrings(service.uuid, selection.service))
+            for (final characteristic in service.characteristics)
+              if ((selection.characteristic == null ||
+                      BleUuidParser.compareStrings(
+                        characteristic.uuid,
+                        selection.characteristic!,
+                      )) &&
+                  (characteristic.properties.contains(
+                        CharacteristicProperty.write,
+                      ) ||
+                      characteristic.properties.contains(
+                        CharacteristicProperty.writeWithoutResponse,
+                      )))
+                characteristic,
+      ];
+      // Do not send to an arbitrary writable characteristic of a device.
+      if (candidates.length != 1) {
+        return null;
+      }
+      _ensureBleConnectionListener(address, fallbackName: printer.name);
+      return _bleWriteTargets[address] = (
+        characteristic: candidates.single,
+        chunkSize: 20,
+      );
+    }
 
     BleCharacteristic? writeCharacteristic;
     for (final service in services) {
@@ -398,6 +611,13 @@ class PrinterManager {
       throw Exception('No connection type provided');
     }
     _scanConnectionTypes = connectionTypes.toSet();
+    if (kIsWeb) {
+      // Web Bluetooth has no background scan or system-device enumeration.
+      // Re-emit only devices explicitly selected through the browser chooser.
+      await _syncKnownBleConnectionStates();
+      sortDevices();
+      return;
+    }
     _queueScanGeneration++;
     await _usbSubscription?.cancel();
     _usbSubscription = null;
@@ -774,6 +994,10 @@ class PrinterManager {
     String? fallbackName,
   }) {
     if (!isConnected) {
+      if (kIsWeb) {
+        _webBleConnectionGenerations[deviceId] =
+            (_webBleConnectionGenerations[deviceId] ?? 0) + 1;
+      }
       // MTU and services must be negotiated again on the next connection.
       _bleWriteTargets.remove(deviceId);
     }
@@ -854,6 +1078,9 @@ class PrinterManager {
 
   /// Turn on Bluetooth (universal approach)
   Future<void> turnOnBluetooth() async {
+    if (kIsWeb) {
+      return;
+    }
     try {
       // On some platforms, we might need to request user to enable Bluetooth
       final availability = await UniversalBle.getBluetoothAvailabilityState();
