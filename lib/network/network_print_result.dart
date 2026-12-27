@@ -7,6 +7,7 @@ class NetworkPrintResult {
   static const ticketEmpty = NetworkPrintResult._internal(4);
   static const printInProgress = NetworkPrintResult._internal(5);
   static const scanInProgress = NetworkPrintResult._internal(6);
+  static const unsupported = NetworkPrintResult._internal(7);
 
   String get msg {
     if (value == NetworkPrintResult.success.value) {
@@ -21,6 +22,8 @@ class NetworkPrintResult {
       return 'Error. Another print in progress';
     } else if (value == NetworkPrintResult.scanInProgress.value) {
       return 'Error. Printer scanning in progress';
+    } else if (value == NetworkPrintResult.unsupported.value) {
+      return 'Raw TCP printing is unavailable in this browser';
     } else {
       return 'Unknown error';
     }

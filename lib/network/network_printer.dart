@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 import 'network_print_result.dart';
 
 /// Optimized network thermal printer with improved connection management
@@ -25,6 +28,9 @@ class FlutterThermalPrinterNetwork {
 
   /// Connect to network printer with improved error handling
   Future<NetworkPrintResult> connect({Duration? timeout}) async {
+    if (kIsWeb) {
+      return NetworkPrintResult.unsupported;
+    }
     if (_isConnected && _socket != null) {
       return NetworkPrintResult.success;
     }
@@ -58,6 +64,9 @@ class FlutterThermalPrinterNetwork {
     List<int> data, {
     bool isDisconnect = true,
   }) {
+    if (kIsWeb) {
+      return Future.value(NetworkPrintResult.unsupported);
+    }
     final job = _printQueue.then(
       (_) => _printTicket(data, isDisconnect: isDisconnect),
     );
