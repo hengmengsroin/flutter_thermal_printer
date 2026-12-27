@@ -8,8 +8,11 @@ import 'package:flutter_thermal_printer_example/lab_job.dart';
 class FakeTransport implements LabTransport {
   FakeTransport({this.accepted = true});
   final bool accepted;
-  final printer = Printer(address: 'synthetic', name: 'Demo printer',
-      connectionType: ConnectionType.USB);
+  final printer = Printer(
+    address: 'synthetic',
+    name: 'Demo printer',
+    connectionType: ConnectionType.USB,
+  );
   int choices = 0;
   int connections = 0;
   int sends = 0;
@@ -25,16 +28,25 @@ class FakeTransport implements LabTransport {
     choices++;
     return printer;
   }
+
   @override
   Future<Printer?> chooseBluetooth() => chooseUsb();
   @override
-  Future<Printer?> chooseManual(String service, String? characteristic) => chooseUsb();
+  Future<Printer?> chooseManual(String service, String? characteristic) =>
+      chooseUsb();
   @override
-  Future<void> discover(List<ConnectionType> types) async { discoveries++; }
+  Future<void> discover(List<ConnectionType> types) async {
+    discoveries++;
+  }
+
   @override
   Future<void> stop() async {}
   @override
-  Future<bool> connect(Printer printer) async { connections++; return true; }
+  Future<bool> connect(Printer printer) async {
+    connections++;
+    return true;
+  }
+
   @override
   Future<void> disconnect(Printer printer) async {}
   @override
@@ -43,9 +55,14 @@ class FakeTransport implements LabTransport {
     sent = job;
     return accepted;
   }
+
   @override
-  Future<bool> sendWidget(BuildContext context, Printer printer,
-      PaperSize paper, bool cut) async {
+  Future<bool> sendWidget(
+    BuildContext context,
+    Printer printer,
+    PaperSize paper,
+    bool cut,
+  ) async {
     widgetSends++;
     return accepted;
   }
@@ -59,8 +76,12 @@ Future<void> tap(WidgetTester tester, String text) async {
 }
 
 void main() {
-  testWidgets('web chooser is explicit and sends one prepared job',
-      (tester) async {
+  testWidgets('web chooser is explicit and sends one prepared job', (
+    tester,
+  ) async {
+    // The bundled capability JSON is real asset I/O, not fake frame time.
+    // Preload it outside the widget test's fake-async zone.
+    await tester.runAsync(CapabilityProfile.load);
     final fake = FakeTransport();
     await tester.binding.setSurfaceSize(const Size(1100, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -84,17 +105,27 @@ void main() {
     expect(fake.sends, 1);
     final expected = await buildLabJob(LabProtocol.escPos, LabSample.receipt);
     expect(fake.sent!.bytes, expected.bytes);
-    expect(find.textContaining('Transfer accepted; inspect the paper'),
-        findsWidgets);
-    final button = tester.widget<FilledButton>(find.ancestor(
-        of: find.text('Send prepared bytes'), matching: find.byWidgetPredicate((widget) => widget is FilledButton)));
+    expect(
+      find.textContaining('Transfer accepted; inspect the paper'),
+      findsWidgets,
+    );
+    final button = tester.widget<FilledButton>(
+      find.ancestor(
+        of: find.text('Send prepared bytes'),
+        matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+      ),
+    );
     expect(button.onPressed, isNull);
     expect(fake.widgetSends, 0);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('uncertain transfer never retries, reconnect is required',
-      (tester) async {
+  testWidgets('uncertain transfer never retries, reconnect is required', (
+    tester,
+  ) async {
+    // The bundled capability JSON is real asset I/O, not fake frame time.
+    // Preload it outside the widget test's fake-async zone.
+    await tester.runAsync(CapabilityProfile.load);
     final fake = FakeTransport(accepted: false);
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -110,16 +141,24 @@ void main() {
     expect(fake.sends, 1);
     expect(fake.connections, 1);
     expect(find.textContaining('No automatic retry'), findsWidgets);
-    final button = tester.widget<FilledButton>(find.ancestor(
-        of: find.text('Send prepared bytes'), matching: find.byWidgetPredicate((widget) => widget is FilledButton)));
+    final button = tester.widget<FilledButton>(
+      find.ancestor(
+        of: find.text('Send prepared bytes'),
+        matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+      ),
+    );
     expect(button.onPressed, isNull);
     await tester.pump(const Duration(seconds: 3));
     expect(fake.sends, 1);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('native shows TCP and scan choices without starting discovery',
-      (tester) async {
+  testWidgets('native shows TCP and scan choices without starting discovery', (
+    tester,
+  ) async {
+    // The bundled capability JSON is real asset I/O, not fake frame time.
+    // Preload it outside the widget test's fake-async zone.
+    await tester.runAsync(CapabilityProfile.load);
     final fake = FakeTransport();
     await tester.pumpWidget(MyApp(transport: fake, web: false));
     await tester.pumpAndSettle();

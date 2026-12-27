@@ -54,28 +54,53 @@ class LabJob {
 }
 
 List<String> sampleLines(LabSample sample) => switch (sample) {
-  LabSample.receipt => const ['TEST RECEIPT', 'Apple       1.00',
-      'Banana      0.50', 'TOTAL       1.50', 'DEMO - NOT A SALE'],
-  LabSample.delivery => const ['TEST DELIVERY', 'ORDER TEST-001',
-      'DEMO CUSTOMER', 'NO REAL ADDRESS'],
+  LabSample.receipt => const [
+    'TEST RECEIPT',
+    'Apple       1.00',
+    'Banana      0.50',
+    'TOTAL       1.50',
+    'DEMO - NOT A SALE',
+  ],
+  LabSample.delivery => const [
+    'TEST DELIVERY',
+    'ORDER TEST-001',
+    'DEMO CUSTOMER',
+    'NO REAL ADDRESS',
+  ],
   LabSample.product => const ['TEST PRODUCT', 'DEMO SOAP', 'PRICE 1.50'],
-  LabSample.prescription => const ['TEST LABEL', 'NOT A PRESCRIPTION',
-      'SYNTHETIC DATA ONLY', 'NO MEDICAL DIRECTIONS'],
-  LabSample.text => const ['TEXT TEST', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
-      '0123456789', 'LEFT / CENTER / RIGHT'],
+  LabSample.prescription => const [
+    'TEST LABEL',
+    'NOT A PRESCRIPTION',
+    'SYNTHETIC DATA ONLY',
+    'NO MEDICAL DIRECTIONS',
+  ],
+  LabSample.text => const [
+    'TEXT TEST',
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+    '0123456789',
+    'LEFT / CENTER / RIGHT',
+  ],
   LabSample.barcode => const ['CODE 128 TEST', labBarcode],
   LabSample.qr => const ['QR TEST', labQr],
-  LabSample.calibration => const ['CALIBRATION TEST', 'CHECK MARGINS',
-      'CHECK SOLID BLACK', 'CHECK WHITE SPACE'],
+  LabSample.calibration => const [
+    'CALIBRATION TEST',
+    'CHECK MARGINS',
+    'CHECK SOLID BLACK',
+    'CHECK WHITE SPACE',
+  ],
   LabSample.long => List<String>.unmodifiable([
-      'LONG PRINT TEST',
-      for (int i = 1; i <= 20; i++) 'Sample line ${i.toString().padLeft(2, '0')}',
-      'END OF TEST',
-    ]),
+    'LONG PRINT TEST',
+    for (int i = 1; i <= 20; i++) 'Sample line ${i.toString().padLeft(2, '0')}',
+    'END OF TEST',
+  ]),
 };
 
-Future<LabJob> buildLabJob(LabProtocol protocol, LabSample sample,
-    {PaperSize paperSize = PaperSize.mm58, bool cut = false}) async {
+Future<LabJob> buildLabJob(
+  LabProtocol protocol,
+  LabSample sample, {
+  PaperSize paperSize = PaperSize.mm58,
+  bool cut = false,
+}) async {
   final lines = sampleLines(sample);
   final hasQr = sample == LabSample.qr || sample == LabSample.delivery;
   final hasBarcode = sample == LabSample.barcode || sample == LabSample.product;
@@ -84,23 +109,37 @@ Future<LabJob> buildLabJob(LabProtocol protocol, LabSample sample,
     final bytes = <int>[
       ...generator.reset(),
       for (var i = 0; i < lines.length; i++)
-        ...generator.text(lines[i], styles: PosStyles(
-          bold: i == 0,
-          align: sample == LabSample.text && i == 2
-              ? PosAlign.center
-              : sample == LabSample.text && i == 3
-                  ? PosAlign.right : PosAlign.left,
-        )),
+        ...generator.text(
+          lines[i],
+          styles: PosStyles(
+            bold: i == 0,
+            align: sample == LabSample.text && i == 2
+                ? PosAlign.center
+                : sample == LabSample.text && i == 3
+                ? PosAlign.right
+                : PosAlign.left,
+          ),
+        ),
       if (hasBarcode)
-        ...generator.barcode(Barcode.code128('{B$labBarcode'.split('')),
-            width: 2, height: 56),
+        ...generator.barcode(
+          Barcode.code128('{B$labBarcode'.split('')),
+          width: 2,
+          height: 56,
+        ),
       if (hasQr) ...generator.qrcode(labQr),
       if (sample == LabSample.calibration) ...generator.hr(),
       ...generator.feed(2),
       if (cut) ...generator.cut(),
     ];
-    return LabJob(protocol: protocol, sample: sample, bytes: bytes, lines: lines,
-      media: paperSize == PaperSize.mm58 ? '58 mm receipt roll' : '80 mm receipt roll');
+    return LabJob(
+      protocol: protocol,
+      sample: sample,
+      bytes: bytes,
+      lines: lines,
+      media: paperSize == PaperSize.mm58
+          ? '58 mm receipt roll'
+          : '80 mm receipt roll',
+    );
   }
 
   // 384 x 320 dots at nominal 8 dots/mm (203 dpi class). Longer
@@ -160,7 +199,11 @@ Future<LabJob> buildLabJob(LabProtocol protocol, LabSample sample,
     case LabProtocol.escPos:
       throw StateError('ESC/POS handled above');
   }
-  return LabJob(protocol: protocol, sample: sample,
-      bytes: ascii.encode('${commands.join('\r\n')}\r\n'), lines: lines,
-      media: '48 × $heightMm mm label (nominal 203 dpi; CPCL header 200)');
+  return LabJob(
+    protocol: protocol,
+    sample: sample,
+    bytes: ascii.encode('${commands.join('\r\n')}\r\n'),
+    lines: lines,
+    media: '48 × $heightMm mm label (nominal 203 dpi; CPCL header 200)',
+  );
 }

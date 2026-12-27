@@ -20,6 +20,8 @@ class _BrowserBle extends FakeBlePlatform {
   Completer<BleDevice>? pendingSelection;
   bool ambiguous = false;
   bool secondKnownPair = false;
+  String profileService = FakeBlePlatform.serviceId;
+  String profileCharacteristic = FakeBlePlatform.characteristicId;
   bool missingKnownPair = false;
   bool readOnly = false;
   bool discoveryDenied = false;
@@ -89,16 +91,13 @@ class _BrowserBle extends FakeBlePlatform {
       BleService(unrelated, [
         characteristic('00002a19-0000-1000-8000-00805f9b34fb', unrelated),
       ]),
-      BleService(FakeBlePlatform.serviceId, [
+      BleService(profileService, [
         if (!missingKnownPair)
-          characteristic(
-            FakeBlePlatform.characteristicId,
-            FakeBlePlatform.serviceId,
-          ),
+          characteristic(profileCharacteristic, profileService),
         if (ambiguous)
           characteristic(
             '0000ff03-0000-1000-8000-00805f9b34fb',
-            FakeBlePlatform.serviceId,
+            profileService,
           ),
       ]),
       if (secondKnownPair)
@@ -120,8 +119,8 @@ class _BrowserBle extends FakeBlePlatform {
     BleOutputProperty bleOutputProperty,
   ) async {
     expect(deviceId, id);
-    expect(service, FakeBlePlatform.serviceId);
-    expect(characteristic, FakeBlePlatform.characteristicId);
+    expect(service, profileService);
+    expect(characteristic, profileCharacteristic);
     modes.add(bleOutputProperty);
     writes.add(value);
     if (firstWriteGate != null && !firstWriteStarted!.isCompleted) {
@@ -167,20 +166,51 @@ void main() {
     expect(await thermal.connect(printer), isTrue);
     expect(ble.writes, isEmpty);
     expect(await thermal.printData(printer, [5]), isTrue);
-    expect(ble.writes, [[5]]);
+    expect(ble.writes, [
+      [5],
+    ]);
     await thermal.getPrinters();
     expect(ble.chooserCalls, 1);
     expect(ble.systemCalls, 0);
     await thermal.disconnect(printer);
   });
 
+  for (final pair in [
+    (
+      '000018f0-0000-1000-8000-00805f9b34fb',
+      '00002af1-0000-1000-8000-00805f9b34fb',
+    ),
+    (
+      'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+      'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f',
+    ),
+  ]) {
+    test('auto validates known pair ${pair.$1} without probing', () async {
+      ble
+        ..profileService = pair.$1
+        ..profileCharacteristic = pair.$2;
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      expect(await thermal.connect(printer), isTrue);
+      expect(ble.writes, isEmpty);
+      expect(await thermal.printData(printer, [42]), isTrue);
+      expect(ble.writes, [
+        [42],
+      ]);
+      await thermal.disconnect(printer);
+    });
+  }
+
   for (final problem in ['ambiguous', 'missing', 'read-only', 'permission']) {
     test('auto rejects $problem without writing', () async {
       switch (problem) {
-        case 'ambiguous': ble.secondKnownPair = true;
-        case 'missing': ble.missingKnownPair = true;
-        case 'read-only': ble.readOnly = true;
-        case 'permission': ble.discoveryDenied = true;
+        case 'ambiguous':
+          ble.secondKnownPair = true;
+        case 'missing':
+          ble.missingKnownPair = true;
+        case 'read-only':
+          ble.readOnly = true;
+        case 'permission':
+          ble.discoveryDenied = true;
       }
       final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
       expect(await thermal.connect(printer), isFalse);
@@ -199,6 +229,27 @@ void main() {
     expect(ble.writes, isEmpty);
     expect(ble.discoverServicesCalls, 0);
   });
+
+  test(
+    'stale failed write cannot clear a newer validated auto target',
+    () async {
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      expect(await thermal.connect(printer), isTrue);
+      ble
+        ..firstWriteStarted = Completer<void>()
+        ..firstWriteGate = Completer<void>()
+        ..failWrite = true;
+      final old = thermal.printData(printer, [9]);
+      await ble.firstWriteStarted!.future;
+      await thermal.disconnect(printer);
+      expect(await thermal.connect(printer), isTrue);
+      ble.firstWriteGate!.complete();
+      expect(await old, isFalse);
+      ble.failWrite = false;
+      expect(await thermal.printData(printer, [10]), isTrue);
+      expect(ble.writes.last, [10]);
+    },
+  );
 
   test('refresh never prompts or invokes unavailable native scan', () async {
     await thermal.getPrinters();

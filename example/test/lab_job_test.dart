@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_thermal_printer_example/lab_job.dart';
 
@@ -39,12 +40,15 @@ void main() {
         }
         if (sample == LabSample.qr || sample == LabSample.delivery) {
           expect(command, contains(labQr));
-          expect(command, contains(switch (protocol) {
-            LabProtocol.tspl => 'QRCODE ',
-            LabProtocol.cpcl => 'B QR ',
-            LabProtocol.zpl => '^BQN',
-            LabProtocol.escPos => '',
-          }));
+          expect(
+            command,
+            contains(switch (protocol) {
+              LabProtocol.tspl => 'QRCODE ',
+              LabProtocol.cpcl => 'B QR ',
+              LabProtocol.zpl => '^BQN',
+              LabProtocol.escPos => '',
+            }),
+          );
         }
         if (sample == LabSample.product || sample == LabSample.barcode) {
           expect(command, contains(labBarcode));

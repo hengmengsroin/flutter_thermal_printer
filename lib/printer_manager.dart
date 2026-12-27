@@ -61,13 +61,16 @@ class PrinterManager {
     // A failed scan operation must not prevent a later stop or restart.
     final tail = task.then<void>((_) {}, onError: (_) {});
     _nativeBleScanTail = tail;
-    unawaited(tail.then((_) {
-      if (identical(_nativeBleScanTail, tail)) {
-        _nativeBleScanTail = null;
-      }
-    }));
+    unawaited(
+      tail.then((_) {
+        if (identical(_nativeBleScanTail, tail)) {
+          _nativeBleScanTail = null;
+        }
+      }),
+    );
     return task;
   }
+
   static const Duration _bleStateSyncInterval = Duration(seconds: 3);
 
   /// A disconnected BLE printer unseen for this many syncs (~30 s) is dropped.
@@ -216,9 +219,11 @@ class PrinterManager {
         service: service,
         characteristic: characteristic,
       );
-      if (service != null ||
-          !connected ||
-          previous != _webBleSelections[address]) {
+      if (!connected || previous != _webBleSelections[address]) {
+        // Even if the platform has not delivered its disconnect event yet,
+        // an old queued job must never cross a newly selected target.
+        _webBleConnectionGenerations[address] =
+            (_webBleConnectionGenerations[address] ?? 0) + 1;
         _bleWriteTargets.remove(address);
       }
       final printer = Printer(
@@ -384,10 +389,7 @@ class PrinterManager {
     }
   }
 
-  Future<bool> _connect(
-    Printer device, {
-    Duration? connectionTimeout,
-  }) async {
+  Future<bool> _connect(Printer device, {Duration? connectionTimeout}) async {
     if (_isWebUsb(device)) {
       final connected = await WebUsbPrinterTransport.instance.connect(device);
       _updateWebUsbState(
@@ -408,9 +410,8 @@ class PrinterManager {
         return FlutterThermalPrinterPlatform.instance.connect(device);
       }
     } else if (device.connectionType == ConnectionType.NETWORK) {
-      final result = await _networkClient(
-        device,
-      )?.connect(timeout: connectionTimeout);
+      final result = await _networkClient(device)
+          ?.connect(timeout: connectionTimeout);
       return result == NetworkPrintResult.success;
     } else if (device.connectionType == ConnectionType.BLE) {
       try {
@@ -758,8 +759,13 @@ class PrinterManager {
           _webBleUncertain.add(address);
           _updateBleConnectionState(address, false, fallbackName: printer.name);
         }
-        // Negotiate again next time in case the connection changed under us.
-        _bleWriteTargets.remove(printer.address);
+        // A stale failed write must not erase the target of a newer session.
+        // Negotiate again only for the connection that attempted this job.
+        if (!kIsWeb ||
+            webGeneration ==
+                (_webBleConnectionGenerations[printer.address] ?? 0)) {
+          _bleWriteTargets.remove(printer.address);
+        }
         log('Failed to print data to device $e');
         return false;
       }
@@ -811,16 +817,21 @@ class PrinterManager {
             for (final characteristic in service.characteristics)
               if ((selection.service == null
                       ? _webBlePrinterPairs.entries.any(
-                          (pair) => BleUuidParser.compareStrings(
-                            service.uuid, BleUuidParser.string(pair.key),
-                          ) && BleUuidParser.compareStrings(
-                            characteristic.uuid, BleUuidParser.string(pair.value),
-                          ),
+                          (pair) =>
+                              BleUuidParser.compareStrings(
+                                service.uuid,
+                                BleUuidParser.string(pair.key),
+                              ) &&
+                              BleUuidParser.compareStrings(
+                                characteristic.uuid,
+                                BleUuidParser.string(pair.value),
+                              ),
                         )
                       : selection.characteristic == null ||
-                          BleUuidParser.compareStrings(
-                            characteristic.uuid, selection.characteristic!,
-                          )) &&
+                            BleUuidParser.compareStrings(
+                              characteristic.uuid,
+                              selection.characteristic!,
+                            )) &&
                   (characteristic.properties.contains(
                         CharacteristicProperty.write,
                       ) ||
@@ -990,9 +1001,8 @@ class PrinterManager {
     if (generation != _queueScanGeneration) {
       return;
     }
-    _usbSubscription = Stream<void>.periodic(
-      refreshDuration,
-    ).listen((_) => unawaited(guardedRefresh()));
+    _usbSubscription = Stream<void>.periodic(refreshDuration)
+        .listen((_) => unawaited(guardedRefresh()));
   }
 
   /// The native macOS API enumerates installed queues of every transport.
@@ -1313,7 +1323,8 @@ class PrinterManager {
           !_isNativeBleScanCurrent(nativeGeneration)) {
         return;
       }
-      final isConnected = (!_isAutoWebBle(device.address) ||
+      final isConnected =
+          (!_isAutoWebBle(device.address) ||
               _bleWriteTargets.containsKey(device.address)) &&
           await _isBleDeviceConnected(device.address!);
       if (nativeGeneration != null &&
