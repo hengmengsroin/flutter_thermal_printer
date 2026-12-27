@@ -133,8 +133,26 @@ class FlutterThermalPrinter {
   /// Call directly from a user click. Choose an actual printer and its
   /// command language; matching UUIDs do not prove firmware compatibility.
   /// Connect validates the unique writable transport, and never prints.
-  Future<Printer?> requestWebBluetoothPrinterAuto() =>
-      PrinterManager.instance.requestWebBluetoothPrinterAuto();
+  Future<Printer?> requestWebBluetoothPrinterAuto({
+    Iterable<WebBluetoothProfilePreference> rememberedProfiles = const [],
+  }) => PrinterManager.instance.requestWebBluetoothPrinterAuto(
+    rememberedProfiles: rememberedProfiles,
+  );
+
+  /// Returns an origin-local preference only after this current browser
+  /// connection accepted a print and the operator confirms physical paper.
+  /// Store the returned record locally, never sync its opaque browser ID.
+  WebBluetoothProfilePreference? rememberWebBluetoothPrinterProfile(
+    Printer printer, {
+    required bool physicalPrintConfirmed,
+  }) => PrinterManager.instance.rememberWebBluetoothPrinterProfile(
+    printer,
+    physicalPrintConfirmed: physicalPrintConfirmed,
+  );
+
+  /// Clears the session preference; caller removes the local stored record.
+  void forgetWebBluetoothPrinterProfile(Printer printer) =>
+      PrinterManager.instance.forgetWebBluetoothPrinterProfile(printer);
 
   /// Connects a browser-selected BLE printer and validates its writable GATT
   /// target without sending bytes. The result distinguishes link failure, GATT

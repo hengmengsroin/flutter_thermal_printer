@@ -23,6 +23,45 @@ class WebBluetoothGattTarget {
       '${serviceUuid.split('-').first} / ${characteristicUuid.split('-').first}';
 }
 
+/// A merchant-confirmed working transport for one opaque browser device ID.
+/// Keep only in local, origin-scoped storage; do not sync it to a server.
+class WebBluetoothProfilePreference {
+  const WebBluetoothProfilePreference({
+    required this.browserDeviceId,
+    required this.serviceUuid,
+    required this.characteristicUuid,
+  });
+
+  final String browserDeviceId;
+  final String serviceUuid;
+  final String characteristicUuid;
+
+  Map<String, dynamic> toJson() => {
+    'browserDeviceId': browserDeviceId,
+    'serviceUuid': serviceUuid,
+    'characteristicUuid': characteristicUuid,
+  };
+
+  static WebBluetoothProfilePreference? fromJson(Map<String, dynamic> json) {
+    final id = json['browserDeviceId'];
+    final service = json['serviceUuid'];
+    final characteristic = json['characteristicUuid'];
+    if (id is! String || id.isEmpty || id.length > 1024 ||
+        service is! String || characteristic is! String) {
+      return null;
+    }
+    final uuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
+    if (!uuid.hasMatch(service) || !uuid.hasMatch(characteristic)) {
+      return null;
+    }
+    return WebBluetoothProfilePreference(
+      browserDeviceId: id,
+      serviceUuid: service.toLowerCase(),
+      characteristicUuid: characteristic.toLowerCase(),
+    );
+  }
+}
+
 /// Sanitized result: only UUIDs visible within the browser's permission scope.
 /// Never contains a device ID, device name, exception text, or print content.
 class WebBluetoothConnectionDiagnostic {
@@ -32,6 +71,9 @@ class WebBluetoothConnectionDiagnostic {
     Iterable<String> observedServices = const [],
     Iterable<String> observedWritableTargets = const [],
     Iterable<WebBluetoothGattTarget> matchedTargets = const [],
+    this.rememberedProfileReused = false,
+    this.rememberedProfileRejected = false,
+    this.selectedTarget,
   }) : requestedServices = List.unmodifiable(requestedServices),
        observedServices = List.unmodifiable(observedServices),
        observedWritableTargets = List.unmodifiable(observedWritableTargets),
@@ -42,10 +84,20 @@ class WebBluetoothConnectionDiagnostic {
   final List<String> observedServices;
   final List<String> observedWritableTargets;
   final List<WebBluetoothGattTarget> matchedTargets;
+  final bool rememberedProfileReused;
+  final bool rememberedProfileRejected;
+  final WebBluetoothGattTarget? selectedTarget;
 
   bool get ready => stage == WebBluetoothConnectionStage.ready;
 
-  String get message => switch (stage) {
+  String get message {
+    if (rememberedProfileRejected) {
+      return 'Saved Bluetooth profile is no longer an exact writable match. Choose a verified profile again or use Advanced UUIDs.';
+    }
+    if (ready && rememberedProfileReused) {
+      return 'Remembered Bluetooth profile revalidated. Check printer language and approve a new job before printing.';
+    }
+    return switch (stage) {
     WebBluetoothConnectionStage.notSelected =>
       'Select the printer using the browser Bluetooth chooser first.',
     WebBluetoothConnectionStage.busy =>
@@ -64,5 +116,6 @@ class WebBluetoothConnectionDiagnostic {
       'Bluetooth disconnected or changed while validating. Connect again.',
     WebBluetoothConnectionStage.ready =>
       'Writable Bluetooth transport validated. Select the correct printer language before sending.',
-  };
+    };
+  }
 }

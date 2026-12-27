@@ -422,6 +422,113 @@ void main() {
     },
   );
 
+  test('remember requires same current accepted transfer plus paper confirmation', () async {
+    ble
+      ..profileService = 'e7810a71-73ae-499d-8c15-faa9aef0c3f2'
+      ..profileCharacteristic = 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f'
+      ..secondKnownPair = true;
+    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+    final ambiguous = await thermal.connectWebBluetoothPrinter(printer);
+    final target = ambiguous.matchedTargets.singleWhere((p) => p.serviceUuid == ble.profileService);
+    expect((await thermal.selectWebBluetoothPrinterProfile(printer, target)).ready, isTrue);
+    expect(thermal.rememberWebBluetoothPrinterProfile(printer, physicalPrintConfirmed: true), isNull);
+    expect(await thermal.printData(printer, [42]), isTrue);
+    expect(thermal.rememberWebBluetoothPrinterProfile(printer, physicalPrintConfirmed: false), isNull);
+    final preference = thermal.rememberWebBluetoothPrinterProfile(printer, physicalPrintConfirmed: true)!;
+    expect(preference.browserDeviceId, ble.id);
+    expect(preference.serviceUuid, target.serviceUuid);
+    expect(preference.characteristicUuid, target.characteristicUuid);
+    final restored = WebBluetoothProfilePreference.fromJson(preference.toJson())!;
+    await thermal.disconnect(printer);
+    expect(thermal.rememberWebBluetoothPrinterProfile(printer, physicalPrintConfirmed: true), isNull);
+    final selectedAgain = (await thermal.requestWebBluetoothPrinterAuto(rememberedProfiles: [restored]))!;
+    final ready = await thermal.connectWebBluetoothPrinter(selectedAgain);
+    expect(ready.ready, isTrue);
+    expect(ready.rememberedProfileReused, isTrue);
+    expect(ready.selectedTarget!.serviceUuid, target.serviceUuid);
+    expect(ready.selectedTarget!.characteristicUuid, target.characteristicUuid);
+    expect(ble.writes, [[42]]);
+    expect(ble.chooserCalls, 2);
+    await thermal.disconnect(selectedAgain);
+  });
+
+  test('identical printer name and different browser ID cannot inherit preference', () async {
+    final firstId = ble.id;
+    final stored = WebBluetoothProfilePreference(
+      browserDeviceId: firstId,
+      serviceUuid: FakeBlePlatform.serviceId,
+      characteristicUuid: FakeBlePlatform.characteristicId,
+    );
+    ble
+      ..id = '${firstId}other'
+      ..secondKnownPair = true;
+    final printer = (await thermal.requestWebBluetoothPrinterAuto(rememberedProfiles: [stored]))!;
+    final result = await thermal.connectWebBluetoothPrinter(printer);
+    expect(result.stage, WebBluetoothConnectionStage.ambiguousWritableTarget);
+    expect(result.rememberedProfileReused, isFalse);
+    expect(result.rememberedProfileRejected, isFalse);
+    expect(ble.writes, isEmpty);
+  });
+
+  test('missing saved pair cannot silently select another sole writable target', () async {
+    final stored = WebBluetoothProfilePreference(
+      browserDeviceId: ble.id,
+      serviceUuid: 'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+      characteristicUuid: 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f',
+    );
+    final printer = (await thermal.requestWebBluetoothPrinterAuto(rememberedProfiles: [stored]))!;
+    final first = await thermal.connectWebBluetoothPrinter(printer);
+    expect(first.stage, WebBluetoothConnectionStage.profileNotAvailable);
+    expect(first.rememberedProfileRejected, isTrue);
+    expect(first.matchedTargets, hasLength(1));
+    expect(await thermal.printData(printer, [5]), isFalse);
+    final repeated = await thermal.connectWebBluetoothPrinter(printer);
+    expect(repeated.rememberedProfileRejected, isTrue);
+    expect(repeated.ready, isFalse);
+    final chosen = await thermal.selectWebBluetoothPrinterProfile(printer, repeated.matchedTargets.single);
+    expect(chosen.ready, isTrue);
+    expect(chosen.rememberedProfileReused, isFalse);
+    expect(ble.writes, isEmpty);
+    await thermal.disconnect(printer);
+  });
+
+  test('conflicting saved pairs fail closed and forget requires a new confirmation', () async {
+    ble.secondKnownPair = true;
+    final first = WebBluetoothProfilePreference(
+      browserDeviceId: ble.id,
+      serviceUuid: FakeBlePlatform.serviceId,
+      characteristicUuid: FakeBlePlatform.characteristicId,
+    );
+    final second = WebBluetoothProfilePreference(
+      browserDeviceId: ble.id,
+      serviceUuid: '000018f0-0000-1000-8000-00805f9b34fb',
+      characteristicUuid: '00002af1-0000-1000-8000-00805f9b34fb',
+    );
+    final printer = (await thermal.requestWebBluetoothPrinterAuto(rememberedProfiles: [first, second]))!;
+    final report = await thermal.connectWebBluetoothPrinter(printer);
+    expect(report.rememberedProfileRejected, isTrue);
+    expect(report.ready, isFalse);
+    thermal.forgetWebBluetoothPrinterProfile(printer);
+    final afterForget = await thermal.connectWebBluetoothPrinter(printer);
+    expect(afterForget.stage, WebBluetoothConnectionStage.ambiguousWritableTarget);
+    expect(afterForget.rememberedProfileReused, isFalse);
+    expect(ble.writes, isEmpty);
+  });
+
+  test('uncertain write invalidates prior accepted-transfer evidence for remember', () async {
+    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+    expect(await thermal.connect(printer), isTrue);
+    expect(await thermal.printData(printer, [1]), isTrue);
+    ble.failWrite = true;
+    expect(await thermal.printData(printer, [2]), isFalse);
+    expect(thermal.rememberWebBluetoothPrinterProfile(printer, physicalPrintConfirmed: true), isNull);
+  });
+
+  test('preference json rejects malformed identity and UUID data', () {
+    expect(WebBluetoothProfilePreference.fromJson({'browserDeviceId': '', 'serviceUuid': FakeBlePlatform.serviceId, 'characteristicUuid': FakeBlePlatform.characteristicId}), isNull);
+    expect(WebBluetoothProfilePreference.fromJson({'browserDeviceId': 'opaque', 'serviceUuid': 'not-a-uuid', 'characteristicUuid': FakeBlePlatform.characteristicId}), isNull);
+  });
+
   test('refresh never prompts or invokes unavailable native scan', () async {
     await thermal.getPrinters();
     expect(ble.chooserCalls, 0);
