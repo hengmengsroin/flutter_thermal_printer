@@ -46,11 +46,16 @@ class WebBluetoothProfilePreference {
     final id = json['browserDeviceId'];
     final service = json['serviceUuid'];
     final characteristic = json['characteristicUuid'];
-    if (id is! String || id.isEmpty || id.length > 1024 ||
-        service is! String || characteristic is! String) {
+    if (id is! String ||
+        id.isEmpty ||
+        id.length > 1024 ||
+        service is! String ||
+        characteristic is! String) {
       return null;
     }
-    final uuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
+    final uuid = RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+    );
     if (!uuid.hasMatch(service) || !uuid.hasMatch(characteristic)) {
       return null;
     }
@@ -98,24 +103,18 @@ class WebBluetoothConnectionDiagnostic {
       return 'Remembered Bluetooth profile revalidated. Check printer language and approve a new job before printing.';
     }
     return switch (stage) {
-    WebBluetoothConnectionStage.notSelected =>
-      'Select the printer using the browser Bluetooth chooser first.',
-    WebBluetoothConnectionStage.busy =>
-      'A printer connection is already being checked. Wait and try again.',
-    WebBluetoothConnectionStage.gattConnectionFailed =>
-      'Bluetooth link failed before service discovery. Turn the printer on, move close and close other connected printer apps; try Connect again.',
-    WebBluetoothConnectionStage.gattDiscoveryFailed =>
-      'Bluetooth linked, but the browser could not read permitted GATT services. Check permission and the documented service UUID.',
-    WebBluetoothConnectionStage.noWritableTarget =>
-      'Bluetooth linked, but no supported writable printer target was found in permitted GATT services. Use Advanced with verified service and write UUIDs.',
-    WebBluetoothConnectionStage.ambiguousWritableTarget =>
-      'Multiple supported writable targets are visible. Choose the intended print profile, or use Advanced UUIDs.',
-    WebBluetoothConnectionStage.profileNotAvailable =>
-      'This profile is no longer available in the current selection. Choose the printer again or use Advanced UUIDs.',
-    WebBluetoothConnectionStage.connectionChanged =>
-      'Bluetooth disconnected or changed while validating. Connect again.',
-    WebBluetoothConnectionStage.ready =>
-      'Writable Bluetooth transport validated. Select the correct printer language before sending.',
+      WebBluetoothConnectionStage.notSelected =>
+        'Select the printer using the browser Bluetooth chooser first.',
+      WebBluetoothConnectionStage.busy =>
+        'A printer connection is already being checked. Wait and try again.',
+      WebBluetoothConnectionStage.gattConnectionFailed => 'Bluetooth link failed before service discovery. Turn the printer on, move close and close other connected printer apps; try Connect again.',
+      WebBluetoothConnectionStage.gattDiscoveryFailed => 'Bluetooth linked, but the browser could not read permitted GATT services. Check permission and the documented service UUID.',
+      WebBluetoothConnectionStage.noWritableTarget => 'Bluetooth linked, but no supported writable printer target was found in permitted GATT services. Use Advanced with verified service and write UUIDs.',
+      WebBluetoothConnectionStage.ambiguousWritableTarget => 'Multiple supported writable targets are visible. Choose the intended print profile, or use Advanced UUIDs.',
+      WebBluetoothConnectionStage.profileNotAvailable => 'This profile is no longer available in the current selection. Choose the printer again or use Advanced UUIDs.',
+      WebBluetoothConnectionStage.connectionChanged =>
+        'Bluetooth disconnected or changed while validating. Connect again.',
+      WebBluetoothConnectionStage.ready => 'Writable Bluetooth transport validated. Select the correct printer language before sending.',
     };
   }
 }

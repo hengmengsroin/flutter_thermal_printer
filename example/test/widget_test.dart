@@ -67,16 +67,19 @@ class FakeTransport implements LabTransport {
     connections++;
     if (rejectRemembered) remembered = false;
     return WebBluetoothConnectionDiagnostic(
-      rejectRemembered ? WebBluetoothConnectionStage.profileNotAvailable : webBleStage,
+      rejectRemembered
+          ? WebBluetoothConnectionStage.profileNotAvailable
+          : webBleStage,
       rememberedProfileRejected: rejectRemembered,
       requestedServices: ['0000ff00-0000-1000-8000-00805f9b34fb'],
-      matchedTargets:
-          rejectRemembered ? const [
-            WebBluetoothGattTarget(
-              '000018f0-0000-1000-8000-00805f9b34fb',
-              '00002af1-0000-1000-8000-00805f9b34fb',
-            ),
-          ] : webBleStage == WebBluetoothConnectionStage.ambiguousWritableTarget
+      matchedTargets: rejectRemembered
+          ? const [
+              WebBluetoothGattTarget(
+                '000018f0-0000-1000-8000-00805f9b34fb',
+                '00002af1-0000-1000-8000-00805f9b34fb',
+              ),
+            ]
+          : webBleStage == WebBluetoothConnectionStage.ambiguousWritableTarget
           ? const [
               WebBluetoothGattTarget(
                 '000018f0-0000-1000-8000-00805f9b34fb',
@@ -109,12 +112,14 @@ class FakeTransport implements LabTransport {
     remembered = true;
     return ProfileSaveResult.saved;
   }
+
   @override
   bool forgetBluetoothProfile(Printer printer) {
     forgets++;
     remembered = false;
     return true;
   }
+
   @override
   Future<void> disconnect(Printer printer) async {}
   @override
@@ -292,8 +297,9 @@ void main() {
     },
   );
 
-  testWidgets('remember requires physical confirmation and supports forget',
-      (tester) async {
+  testWidgets('remember requires physical confirmation and supports forget', (
+    tester,
+  ) async {
     await tester.runAsync(CapabilityProfile.load);
     final fake = FakeTransport(type: ConnectionType.BLE);
     await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -345,11 +351,15 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('rejected remembered target requires explicit alternative',
-      (tester) async {
+  testWidgets('rejected remembered target requires explicit alternative', (
+    tester,
+  ) async {
     await tester.runAsync(CapabilityProfile.load);
-    final fake = FakeTransport(type: ConnectionType.BLE,
-        remembered: true, rejectRemembered: true);
+    final fake = FakeTransport(
+      type: ConnectionType.BLE,
+      remembered: true,
+      rejectRemembered: true,
+    );
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MyApp(transport: fake, web: true));

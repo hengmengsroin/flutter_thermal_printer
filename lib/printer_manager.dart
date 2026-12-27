@@ -104,14 +104,19 @@ class PrinterManager {
   };
   final Set<String> _webBleAutoConnecting = {};
   final Map<String, WebBluetoothConnectionDiagnostic> _webBleDiagnostics = {};
-  final Map<String, List<WebBluetoothProfilePreference>> _webBlePreferences = {};
+  final Map<String, List<WebBluetoothProfilePreference>> _webBlePreferences =
+      {};
   final Set<String> _webBleRejectedPreferences = {};
-  final Map<String, ({int generation, WebBluetoothGattTarget pair})> _webBleAcceptedTransfers = {};
+  final Map<String, ({int generation, WebBluetoothGattTarget pair})>
+  _webBleAcceptedTransfers = {};
+  final Map<String, int> _webBleLatestJobTokens = {};
 
   bool _knownWebBlePair(String service, String characteristic) =>
-      _webBlePrinterPairs.entries.any((pair) =>
-        _diagnosticUuid(pair.key) == service &&
-        _diagnosticUuid(pair.value) == characteristic);
+      _webBlePrinterPairs.entries.any(
+        (pair) =>
+            _diagnosticUuid(pair.key) == service &&
+            _diagnosticUuid(pair.value) == characteristic,
+      );
 
   WebBluetoothGattTarget? _pairOf(BleCharacteristic characteristic) {
     final serviceId = characteristic.metaData?.serviceId;
@@ -134,7 +139,8 @@ class PrinterManager {
     final address = printer.address!;
     final accepted = _webBleAcceptedTransfers[address];
     final target = _bleWriteTargets[address];
-    if (accepted == null || target == null ||
+    if (accepted == null ||
+        target == null ||
         _findBlePrinter(address)?.isConnected != true ||
         _webBleUncertain.contains(address) ||
         accepted.generation != (_webBleConnectionGenerations[address] ?? 0)) {
@@ -142,7 +148,8 @@ class PrinterManager {
     }
     final current = _pairOf(target.characteristic);
     final pair = accepted.pair;
-    if (current == null || current.serviceUuid != pair.serviceUuid ||
+    if (current == null ||
+        current.serviceUuid != pair.serviceUuid ||
         current.characteristicUuid != pair.characteristicUuid ||
         !_knownWebBlePair(pair.serviceUuid, pair.characteristicUuid)) {
       return null;
@@ -160,7 +167,9 @@ class PrinterManager {
   /// Forgets a previously injected preference without changing an active
   /// connection or printing anything. Caller removes persistent local data.
   void forgetWebBluetoothPrinterProfile(Printer printer) {
-    if (!kIsWeb || !_isSelectedWebBle(printer)) return;
+    if (!kIsWeb || !_isSelectedWebBle(printer)) {
+      return;
+    }
     _webBlePreferences.remove(printer.address);
     _webBleRejectedPreferences.remove(printer.address);
     _webBleAcceptedTransfers.remove(printer.address);
@@ -326,11 +335,15 @@ class PrinterManager {
       }
       final previous = _webBleSelections[address];
       final preferences = service == null
-          ? rememberedProfiles.where((p) => p.browserDeviceId == address).toList(growable: false)
+          ? rememberedProfiles
+                .where((p) => p.browserDeviceId == address)
+                .toList(growable: false)
           : <WebBluetoothProfilePreference>[];
       if (connected && preferences.isNotEmpty) {
         // Never retarget a live or queued print session.
-        throw StateError('Disconnect this printer before applying a saved profile');
+        throw StateError(
+          'Disconnect this printer before applying a saved profile',
+        );
       }
       if (connected &&
           previous != null &&
@@ -485,6 +498,7 @@ class PrinterManager {
       _bleWriteTargets.clear();
       _webBleDiagnostics.clear();
       _webBleAcceptedTransfers.clear();
+      _webBleLatestJobTokens.clear();
       _webBlePreferences.clear();
       _webBleRejectedPreferences.clear();
       for (final address in _webBleSelections.keys) {
@@ -618,8 +632,10 @@ class PrinterManager {
       final diagnostic = _webBleDiagnostics[address];
       final previous = _webBleSelections[address];
       if (previous?.service != null ||
-          (diagnostic?.stage != WebBluetoothConnectionStage.ambiguousWritableTarget &&
-           diagnostic?.stage != WebBluetoothConnectionStage.profileNotAvailable) ||
+          (diagnostic?.stage !=
+                  WebBluetoothConnectionStage.ambiguousWritableTarget &&
+              diagnostic?.stage !=
+                  WebBluetoothConnectionStage.profileNotAvailable) ||
           !diagnostic!.matchedTargets.any(
             (pair) =>
                 pair.serviceUuid == target.serviceUuid &&
@@ -806,7 +822,8 @@ class PrinterManager {
           writableTargets: previous?.observedWritableTargets ?? const [],
           matchedTargets: previous?.matchedTargets ?? const [],
           rememberedProfileReused: previous?.rememberedProfileReused ?? false,
-          rememberedProfileRejected: previous?.rememberedProfileRejected ?? false,
+          rememberedProfileRejected:
+              previous?.rememberedProfileRejected ?? false,
           selectedTarget: _pairOf(target.characteristic),
         );
         return true;
@@ -973,6 +990,13 @@ class PrinterManager {
     if (kIsWeb && data.any((value) => value < 0 || value > 255)) {
       throw ArgumentError('Print bytes must be in the range 0..255');
     }
+    int? webJobToken;
+    if (kIsWeb) {
+      final address = printer.address!;
+      webJobToken = (_webBleLatestJobTokens[address] ?? 0) + 1;
+      _webBleLatestJobTokens[address] = webJobToken;
+      _webBleAcceptedTransfers.remove(address);
+    }
     final windowsQueue =
         !kIsWeb &&
             Platform.isWindows &&
@@ -994,6 +1018,7 @@ class PrinterManager {
         longData: longData,
         chunkSize: chunkSize,
         webGeneration: generation,
+        webJobToken: webJobToken,
       );
     });
     // The tail never fails, so one broken job cannot stall the queue.
@@ -1017,6 +1042,7 @@ class PrinterManager {
     required bool longData,
     int? chunkSize,
     int? webGeneration,
+    int? webJobToken,
   }) async {
     if (kIsWeb && !_isSupportedWebPrinter(printer)) {
       return false;
@@ -1043,7 +1069,8 @@ class PrinterManager {
     } else if (printer.connectionType == ConnectionType.BLE) {
       var attemptedWrite = false;
       if (kIsWeb &&
-          webGeneration == (_webBleConnectionGenerations[printer.address] ?? 0)) {
+          webGeneration ==
+              (_webBleConnectionGenerations[printer.address] ?? 0)) {
         _webBleAcceptedTransfers.remove(printer.address);
       }
       try {
@@ -1083,12 +1110,17 @@ class PrinterManager {
             await Future<void>.delayed(const Duration(milliseconds: 10));
           }
         }
-        final accepted = !kIsWeb ||
+        final accepted =
+            !kIsWeb ||
             webGeneration ==
                 (_webBleConnectionGenerations[printer.address] ?? 0);
-        if (kIsWeb && accepted && bytes.isNotEmpty) {
+        if (kIsWeb &&
+            accepted &&
+            bytes.isNotEmpty &&
+            webJobToken == _webBleLatestJobTokens[printer.address]) {
           final pair = _pairOf(target.characteristic);
-          if (pair != null && _knownWebBlePair(pair.serviceUuid, pair.characteristicUuid)) {
+          if (pair != null &&
+              _knownWebBlePair(pair.serviceUuid, pair.characteristicUuid)) {
             _webBleAcceptedTransfers[printer.address!] = (
               generation: webGeneration!,
               pair: pair,
@@ -1220,16 +1252,23 @@ class PrinterManager {
       BleCharacteristic? selected;
       var reused = false;
       var rejected = false;
-      final preferences = selection.service == null ? _webBlePreferences[address] : null;
+      final preferences = selection.service == null
+          ? _webBlePreferences[address]
+          : null;
       if (preferences != null) {
         if (preferences.length == 1) {
           final preference = preferences.single;
-          if (_knownWebBlePair(preference.serviceUuid, preference.characteristicUuid)) {
-            final exact = candidates.where((characteristic) {
-              final pair = _pairOf(characteristic);
-              return pair?.serviceUuid == preference.serviceUuid &&
-                  pair?.characteristicUuid == preference.characteristicUuid;
-            }).toList(growable: false);
+          if (_knownWebBlePair(
+            preference.serviceUuid,
+            preference.characteristicUuid,
+          )) {
+            final exact = candidates
+                .where((characteristic) {
+                  final pair = _pairOf(characteristic);
+                  return pair?.serviceUuid == preference.serviceUuid &&
+                      pair?.characteristicUuid == preference.characteristicUuid;
+                })
+                .toList(growable: false);
             if (exact.length == 1) {
               selected = exact.single;
               reused = true;
@@ -1242,7 +1281,8 @@ class PrinterManager {
           _webBleRejectedPreferences.add(address);
           rejected = true;
         }
-      } else if (selection.service == null && _webBleRejectedPreferences.contains(address)) {
+      } else if (selection.service == null &&
+          _webBleRejectedPreferences.contains(address)) {
         rejected = true;
       } else if (candidates.length == 1) {
         selected = candidates.single;

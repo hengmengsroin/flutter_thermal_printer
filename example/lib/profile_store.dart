@@ -8,8 +8,8 @@ import 'profile_storage.dart';
 /// chooser must be invoked directly within the user's gesture.
 class ProfileStore {
   ProfileStore({String? Function()? read, void Function(String)? write})
-      : _read = read ?? readProfileStorage,
-        _write = write ?? writeProfileStorage;
+    : _read = read ?? readProfileStorage,
+      _write = write ?? writeProfileStorage;
 
   static const maxProfiles = 16;
   static const maxStorageChars = 16384;
@@ -49,11 +49,19 @@ class ProfileStore {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! List<Object?>) return;
+      final duplicates = <String>{};
       for (final item in decoded.take(maxProfiles)) {
         if (item is! Map<String, dynamic>) continue;
         final profile = WebBluetoothProfilePreference.fromJson(item);
         if (profile != null && _validSize(profile)) {
-          _profiles[profile.browserDeviceId] = profile;
+          final id = profile.browserDeviceId;
+          if (duplicates.contains(id)) continue;
+          if (_profiles.containsKey(id)) {
+            _profiles.remove(id);
+            duplicates.add(id);
+          } else {
+            _profiles[id] = profile;
+          }
         }
       }
     } catch (_) {
@@ -70,9 +78,10 @@ class ProfileStore {
   /// preference when storage is denied or full.
   bool remember(WebBluetoothProfilePreference profile) {
     _load();
-    if (!_validSize(profile)) return false;
-    _profiles.remove(profile.browserDeviceId);
-    _profiles[profile.browserDeviceId] = profile;
+    final validated = WebBluetoothProfilePreference.fromJson(profile.toJson());
+    if (validated == null || !_validSize(validated)) return false;
+    _profiles.remove(validated.browserDeviceId);
+    _profiles[validated.browserDeviceId] = validated;
     while (_profiles.length > maxProfiles) {
       _profiles.remove(_profiles.keys.first);
     }

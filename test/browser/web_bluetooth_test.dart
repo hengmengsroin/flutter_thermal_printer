@@ -355,54 +355,48 @@ void main() {
     },
   );
 
-  test(
-    'XP-P326B two observed pairs require explicit profile choice and no re-prompt',
-    () async {
-      ble
-        ..profileService = 'e7810a71-73ae-499d-8c15-faa9aef0c3f2'
-        ..profileCharacteristic = 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f'
-        ..secondKnownPair = true;
-      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
-      final ambiguous = await thermal.connectWebBluetoothPrinter(printer);
-      expect(
-        ambiguous.stage,
-        WebBluetoothConnectionStage.ambiguousWritableTarget,
-      );
-      expect(ambiguous.matchedTargets, hasLength(2));
-      expect(
-        ambiguous.matchedTargets.map((p) => p.serviceUuid),
-        containsAll([
-          ble.profileService,
-          '000018f0-0000-1000-8000-00805f9b34fb',
-        ]),
-      );
-      expect(ble.writes, isEmpty);
-      final rejected = await thermal.selectWebBluetoothPrinterProfile(
-        printer,
-        const WebBluetoothGattTarget(
-          '0000ff00-0000-1000-8000-00805f9b34fb',
-          '0000ff02-0000-1000-8000-00805f9b34fb',
-        ),
-      );
-      expect(rejected.stage, WebBluetoothConnectionStage.profileNotAvailable);
-      final chosen = ambiguous.matchedTargets.singleWhere(
-        (p) => p.serviceUuid == ble.profileService,
-      );
-      final ready = await thermal.selectWebBluetoothPrinterProfile(
-        printer,
-        chosen,
-      );
-      expect(ready.ready, isTrue);
-      expect(ready.matchedTargets.single.serviceUuid, chosen.serviceUuid);
-      expect(ble.chooserCalls, 1);
-      expect(ble.writes, isEmpty);
-      expect(await thermal.printData(printer, [42]), isTrue);
-      expect(ble.writes, [
-        [42],
-      ]);
-      await thermal.disconnect(printer);
-    },
-  );
+  test('XP-P326B two observed pairs require explicit profile choice and no re-prompt', () async {
+    ble
+      ..profileService = 'e7810a71-73ae-499d-8c15-faa9aef0c3f2'
+      ..profileCharacteristic = 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f'
+      ..secondKnownPair = true;
+    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+    final ambiguous = await thermal.connectWebBluetoothPrinter(printer);
+    expect(
+      ambiguous.stage,
+      WebBluetoothConnectionStage.ambiguousWritableTarget,
+    );
+    expect(ambiguous.matchedTargets, hasLength(2));
+    expect(
+      ambiguous.matchedTargets.map((p) => p.serviceUuid),
+      containsAll([ble.profileService, '000018f0-0000-1000-8000-00805f9b34fb']),
+    );
+    expect(ble.writes, isEmpty);
+    final rejected = await thermal.selectWebBluetoothPrinterProfile(
+      printer,
+      const WebBluetoothGattTarget(
+        '0000ff00-0000-1000-8000-00805f9b34fb',
+        '0000ff02-0000-1000-8000-00805f9b34fb',
+      ),
+    );
+    expect(rejected.stage, WebBluetoothConnectionStage.profileNotAvailable);
+    final chosen = ambiguous.matchedTargets.singleWhere(
+      (p) => p.serviceUuid == ble.profileService,
+    );
+    final ready = await thermal.selectWebBluetoothPrinterProfile(
+      printer,
+      chosen,
+    );
+    expect(ready.ready, isTrue);
+    expect(ready.matchedTargets.single.serviceUuid, chosen.serviceUuid);
+    expect(ble.chooserCalls, 1);
+    expect(ble.writes, isEmpty);
+    expect(await thermal.printData(printer, [42]), isTrue);
+    expect(ble.writes, [
+      [42],
+    ]);
+    await thermal.disconnect(printer);
+  });
 
   test(
     'fresh picker selection invalidates previously observed profile choice',
@@ -422,75 +416,126 @@ void main() {
     },
   );
 
-  test('remember requires same current accepted transfer plus paper confirmation', () async {
-    ble
-      ..profileService = 'e7810a71-73ae-499d-8c15-faa9aef0c3f2'
-      ..profileCharacteristic = 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f'
-      ..secondKnownPair = true;
-    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
-    final ambiguous = await thermal.connectWebBluetoothPrinter(printer);
-    final target = ambiguous.matchedTargets.singleWhere((p) => p.serviceUuid == ble.profileService);
-    expect((await thermal.selectWebBluetoothPrinterProfile(printer, target)).ready, isTrue);
-    expect(thermal.rememberWebBluetoothPrinterProfile(printer, physicalPrintConfirmed: true), isNull);
-    expect(await thermal.printData(printer, [42]), isTrue);
-    expect(thermal.rememberWebBluetoothPrinterProfile(printer, physicalPrintConfirmed: false), isNull);
-    final preference = thermal.rememberWebBluetoothPrinterProfile(printer, physicalPrintConfirmed: true)!;
-    expect(preference.browserDeviceId, ble.id);
-    expect(preference.serviceUuid, target.serviceUuid);
-    expect(preference.characteristicUuid, target.characteristicUuid);
-    final restored = WebBluetoothProfilePreference.fromJson(preference.toJson())!;
-    await thermal.disconnect(printer);
-    expect(thermal.rememberWebBluetoothPrinterProfile(printer, physicalPrintConfirmed: true), isNull);
-    final selectedAgain = (await thermal.requestWebBluetoothPrinterAuto(rememberedProfiles: [restored]))!;
-    final ready = await thermal.connectWebBluetoothPrinter(selectedAgain);
-    expect(ready.ready, isTrue);
-    expect(ready.rememberedProfileReused, isTrue);
-    expect(ready.selectedTarget!.serviceUuid, target.serviceUuid);
-    expect(ready.selectedTarget!.characteristicUuid, target.characteristicUuid);
-    expect(ble.writes, [[42]]);
-    expect(ble.chooserCalls, 2);
-    await thermal.disconnect(selectedAgain);
-  });
+  test(
+    'remember requires same current accepted transfer plus paper confirmation',
+    () async {
+      ble
+        ..profileService = 'e7810a71-73ae-499d-8c15-faa9aef0c3f2'
+        ..profileCharacteristic = 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f'
+        ..secondKnownPair = true;
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      final ambiguous = await thermal.connectWebBluetoothPrinter(printer);
+      final target = ambiguous.matchedTargets.singleWhere(
+        (p) => p.serviceUuid == ble.profileService,
+      );
+      expect(
+        (await thermal.selectWebBluetoothPrinterProfile(printer, target)).ready,
+        isTrue,
+      );
+      expect(
+        thermal.rememberWebBluetoothPrinterProfile(
+          printer,
+          physicalPrintConfirmed: true,
+        ),
+        isNull,
+      );
+      expect(await thermal.printData(printer, [42]), isTrue);
+      expect(
+        thermal.rememberWebBluetoothPrinterProfile(
+          printer,
+          physicalPrintConfirmed: false,
+        ),
+        isNull,
+      );
+      final preference = thermal.rememberWebBluetoothPrinterProfile(
+        printer,
+        physicalPrintConfirmed: true,
+      )!;
+      expect(preference.browserDeviceId, ble.id);
+      expect(preference.serviceUuid, target.serviceUuid);
+      expect(preference.characteristicUuid, target.characteristicUuid);
+      final restored = WebBluetoothProfilePreference.fromJson(
+        preference.toJson(),
+      )!;
+      await thermal.disconnect(printer);
+      expect(
+        thermal.rememberWebBluetoothPrinterProfile(
+          printer,
+          physicalPrintConfirmed: true,
+        ),
+        isNull,
+      );
+      final selectedAgain = (await thermal.requestWebBluetoothPrinterAuto(
+        rememberedProfiles: [restored],
+      ))!;
+      final ready = await thermal.connectWebBluetoothPrinter(selectedAgain);
+      expect(ready.ready, isTrue);
+      expect(ready.rememberedProfileReused, isTrue);
+      expect(ready.selectedTarget!.serviceUuid, target.serviceUuid);
+      expect(
+        ready.selectedTarget!.characteristicUuid,
+        target.characteristicUuid,
+      );
+      expect(ble.writes, [
+        [42],
+      ]);
+      expect(ble.chooserCalls, 2);
+      await thermal.disconnect(selectedAgain);
+    },
+  );
 
-  test('identical printer name and different browser ID cannot inherit preference', () async {
-    final firstId = ble.id;
-    final stored = WebBluetoothProfilePreference(
-      browserDeviceId: firstId,
-      serviceUuid: FakeBlePlatform.serviceId,
-      characteristicUuid: FakeBlePlatform.characteristicId,
-    );
-    ble
-      ..id = '${firstId}other'
-      ..secondKnownPair = true;
-    final printer = (await thermal.requestWebBluetoothPrinterAuto(rememberedProfiles: [stored]))!;
-    final result = await thermal.connectWebBluetoothPrinter(printer);
-    expect(result.stage, WebBluetoothConnectionStage.ambiguousWritableTarget);
-    expect(result.rememberedProfileReused, isFalse);
-    expect(result.rememberedProfileRejected, isFalse);
-    expect(ble.writes, isEmpty);
-  });
+  test(
+    'identical printer name and different browser ID cannot inherit preference',
+    () async {
+      final firstId = ble.id;
+      final stored = WebBluetoothProfilePreference(
+        browserDeviceId: firstId,
+        serviceUuid: FakeBlePlatform.serviceId,
+        characteristicUuid: FakeBlePlatform.characteristicId,
+      );
+      ble
+        ..id = '${firstId}other'
+        ..secondKnownPair = true;
+      final printer = (await thermal.requestWebBluetoothPrinterAuto(
+        rememberedProfiles: [stored],
+      ))!;
+      final result = await thermal.connectWebBluetoothPrinter(printer);
+      expect(result.stage, WebBluetoothConnectionStage.ambiguousWritableTarget);
+      expect(result.rememberedProfileReused, isFalse);
+      expect(result.rememberedProfileRejected, isFalse);
+      expect(ble.writes, isEmpty);
+    },
+  );
 
-  test('missing saved pair cannot silently select another sole writable target', () async {
-    final stored = WebBluetoothProfilePreference(
-      browserDeviceId: ble.id,
-      serviceUuid: 'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
-      characteristicUuid: 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f',
-    );
-    final printer = (await thermal.requestWebBluetoothPrinterAuto(rememberedProfiles: [stored]))!;
-    final first = await thermal.connectWebBluetoothPrinter(printer);
-    expect(first.stage, WebBluetoothConnectionStage.profileNotAvailable);
-    expect(first.rememberedProfileRejected, isTrue);
-    expect(first.matchedTargets, hasLength(1));
-    expect(await thermal.printData(printer, [5]), isFalse);
-    final repeated = await thermal.connectWebBluetoothPrinter(printer);
-    expect(repeated.rememberedProfileRejected, isTrue);
-    expect(repeated.ready, isFalse);
-    final chosen = await thermal.selectWebBluetoothPrinterProfile(printer, repeated.matchedTargets.single);
-    expect(chosen.ready, isTrue);
-    expect(chosen.rememberedProfileReused, isFalse);
-    expect(ble.writes, isEmpty);
-    await thermal.disconnect(printer);
-  });
+  test(
+    'missing saved pair cannot silently select another sole writable target',
+    () async {
+      final stored = WebBluetoothProfilePreference(
+        browserDeviceId: ble.id,
+        serviceUuid: 'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+        characteristicUuid: 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f',
+      );
+      final printer = (await thermal.requestWebBluetoothPrinterAuto(
+        rememberedProfiles: [stored],
+      ))!;
+      final first = await thermal.connectWebBluetoothPrinter(printer);
+      expect(first.stage, WebBluetoothConnectionStage.profileNotAvailable);
+      expect(first.rememberedProfileRejected, isTrue);
+      expect(first.matchedTargets, hasLength(1));
+      expect(await thermal.printData(printer, [5]), isFalse);
+      final repeated = await thermal.connectWebBluetoothPrinter(printer);
+      expect(repeated.rememberedProfileRejected, isTrue);
+      expect(repeated.ready, isFalse);
+      final chosen = await thermal.selectWebBluetoothPrinterProfile(
+        printer,
+        repeated.matchedTargets.single,
+      );
+      expect(chosen.ready, isTrue);
+      expect(chosen.rememberedProfileReused, isFalse);
+      expect(ble.writes, isEmpty);
+      await thermal.disconnect(printer);
+    },
+  );
 
   test('conflicting saved pairs fail closed and forget requires a new confirmation', () async {
     ble.secondKnownPair = true;
@@ -504,29 +549,90 @@ void main() {
       serviceUuid: '000018f0-0000-1000-8000-00805f9b34fb',
       characteristicUuid: '00002af1-0000-1000-8000-00805f9b34fb',
     );
-    final printer = (await thermal.requestWebBluetoothPrinterAuto(rememberedProfiles: [first, second]))!;
+    final printer = (await thermal.requestWebBluetoothPrinterAuto(
+      rememberedProfiles: [first, second],
+    ))!;
     final report = await thermal.connectWebBluetoothPrinter(printer);
     expect(report.rememberedProfileRejected, isTrue);
     expect(report.ready, isFalse);
     thermal.forgetWebBluetoothPrinterProfile(printer);
     final afterForget = await thermal.connectWebBluetoothPrinter(printer);
-    expect(afterForget.stage, WebBluetoothConnectionStage.ambiguousWritableTarget);
+    expect(
+      afterForget.stage,
+      WebBluetoothConnectionStage.ambiguousWritableTarget,
+    );
     expect(afterForget.rememberedProfileReused, isFalse);
     expect(ble.writes, isEmpty);
   });
 
-  test('uncertain write invalidates prior accepted-transfer evidence for remember', () async {
-    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
-    expect(await thermal.connect(printer), isTrue);
-    expect(await thermal.printData(printer, [1]), isTrue);
-    ble.failWrite = true;
-    expect(await thermal.printData(printer, [2]), isFalse);
-    expect(thermal.rememberWebBluetoothPrinterProfile(printer, physicalPrintConfirmed: true), isNull);
-  });
+  test(
+    'uncertain write invalidates prior accepted-transfer evidence for remember',
+    () async {
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      expect(await thermal.connect(printer), isTrue);
+      expect(await thermal.printData(printer, [1]), isTrue);
+      ble.failWrite = true;
+      expect(await thermal.printData(printer, [2]), isFalse);
+      expect(
+        thermal.rememberWebBluetoothPrinterProfile(
+          printer,
+          physicalPrintConfirmed: true,
+        ),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'newly admitted queued print invalidates prior accepted evidence',
+    () async {
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      expect(await thermal.connect(printer), isTrue);
+      expect(await thermal.printData(printer, [1]), isTrue);
+      ble
+        ..firstWriteStarted = Completer<void>()
+        ..firstWriteGate = Completer<void>();
+      final pending = thermal.printData(printer, [2]);
+      expect(
+        thermal.rememberWebBluetoothPrinterProfile(
+          printer,
+          physicalPrintConfirmed: true,
+        ),
+        isNull,
+      );
+      await ble.firstWriteStarted!.future;
+      final queued = thermal.printData(printer, [3]);
+      ble.firstWriteGate!.complete();
+      expect(await pending, isTrue);
+      expect(await queued, isTrue);
+      expect(
+        thermal.rememberWebBluetoothPrinterProfile(
+          printer,
+          physicalPrintConfirmed: true,
+        ),
+        isNotNull,
+      );
+      await thermal.disconnect(printer);
+    },
+  );
 
   test('preference json rejects malformed identity and UUID data', () {
-    expect(WebBluetoothProfilePreference.fromJson({'browserDeviceId': '', 'serviceUuid': FakeBlePlatform.serviceId, 'characteristicUuid': FakeBlePlatform.characteristicId}), isNull);
-    expect(WebBluetoothProfilePreference.fromJson({'browserDeviceId': 'opaque', 'serviceUuid': 'not-a-uuid', 'characteristicUuid': FakeBlePlatform.characteristicId}), isNull);
+    expect(
+      WebBluetoothProfilePreference.fromJson({
+        'browserDeviceId': '',
+        'serviceUuid': FakeBlePlatform.serviceId,
+        'characteristicUuid': FakeBlePlatform.characteristicId,
+      }),
+      isNull,
+    );
+    expect(
+      WebBluetoothProfilePreference.fromJson({
+        'browserDeviceId': 'opaque',
+        'serviceUuid': 'not-a-uuid',
+        'characteristicUuid': FakeBlePlatform.characteristicId,
+      }),
+      isNull,
+    );
   });
 
   test('refresh never prompts or invokes unavailable native scan', () async {
@@ -604,21 +710,18 @@ void main() {
     },
   );
 
-  test(
-    'overlapping chooser rejected and stopped chooser result ignored',
-    () async {
-      final selection = Completer<BleDevice>();
-      ble.pendingSelection = selection;
-      final first = thermal.requestWebBluetoothPrinter(serviceUuid: 'ff00');
-      // Use nullable API directly because stopScan invalidates pending selection.
-      final second = thermal.requestWebBluetoothPrinter(serviceUuid: 'ff00');
-      await expectLater(second, throwsStateError);
-      await thermal.stopScan();
-      selection.complete(BleDevice(deviceId: ble.id, name: 'Late'));
-      expect(await first, isNull);
-      expect(ble.chooserCalls, 1);
-    },
-  );
+  test('overlapping chooser rejected and stopped chooser result ignored', () async {
+    final selection = Completer<BleDevice>();
+    ble.pendingSelection = selection;
+    final first = thermal.requestWebBluetoothPrinter(serviceUuid: 'ff00');
+    // Use nullable API directly because stopScan invalidates pending selection.
+    final second = thermal.requestWebBluetoothPrinter(serviceUuid: 'ff00');
+    await expectLater(second, throwsStateError);
+    await thermal.stopScan();
+    selection.complete(BleDevice(deviceId: ble.id, name: 'Late'));
+    expect(await first, isNull);
+    expect(ble.chooserCalls, 1);
+  });
 
   test(
     'queued bytes are immutable and old jobs never cross reconnect',

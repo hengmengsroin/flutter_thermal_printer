@@ -14,9 +14,8 @@ WebBluetoothProfilePreference profile(String id) =>
 void main() {
   test('restore is synchronous, exact ID and only profile fields persist', () {
     String? raw;
-    ProfileStore makeStore() => ProfileStore(
-      read: () => raw, write: (value) => raw = value,
-    );
+    ProfileStore makeStore() =>
+        ProfileStore(read: () => raw, write: (value) => raw = value);
     final first = makeStore();
     expect(first.remember(profile('opaque-id-a')), isTrue);
     expect(first.remember(profile('opaque-id-b')), isTrue);
@@ -29,7 +28,9 @@ void main() {
     expect(makeStore().contains('opaque-id-b'), isTrue);
     final record = (jsonDecode(raw!) as List).single as Map;
     expect(record.keys.toSet(), {
-      'browserDeviceId', 'serviceUuid', 'characteristicUuid',
+      'browserDeviceId',
+      'serviceUuid',
+      'characteristicUuid',
     });
   });
 
@@ -39,19 +40,41 @@ void main() {
       expect(store.profiles, isEmpty);
     }
     final raw = jsonEncode([
-      {'browserDeviceId': 'invalid', 'serviceUuid': 'oops',
-        'characteristicUuid': 'oops'},
+      {
+        'browserDeviceId': 'invalid',
+        'serviceUuid': 'oops',
+        'characteristicUuid': 'oops',
+      },
       profile('valid').toJson(),
     ]);
     final store = ProfileStore(read: () => raw, write: (_) {});
     expect(store.profiles.map((p) => p.browserDeviceId), ['valid']);
   });
 
+  test(
+    'duplicate stored browser IDs are rejected instead of choosing a pair',
+    () {
+      final raw = jsonEncode([
+        profile('duplicate').toJson(),
+        const WebBluetoothProfilePreference(
+          browserDeviceId: 'duplicate',
+          serviceUuid: 'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+          characteristicUuid: 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f',
+        ).toJson(),
+        profile('valid').toJson(),
+      ]);
+      final store = ProfileStore(read: () => raw, write: (_) {});
+      expect(store.profiles.map((p) => p.browserDeviceId), ['valid']);
+    },
+  );
+
   test('denied storage reads retain in-memory preferences without writing', () {
     var writes = 0;
     final store = ProfileStore(
       read: () => throw StateError('denied'),
-      write: (_) { writes++; },
+      write: (_) {
+        writes++;
+      },
     );
     expect(store.remember(profile('temp')), isFalse);
     expect(store.storageAvailable, isFalse);
@@ -62,8 +85,10 @@ void main() {
   });
 
   test('write failure keeps session state but never reports persistence', () {
-    final store = ProfileStore(read: () => null,
-        write: (_) => throw StateError('quota'));
+    final store = ProfileStore(
+      read: () => null,
+      write: (_) => throw StateError('quota'),
+    );
     expect(store.remember(profile('temporary')), isFalse);
     expect(store.contains('temporary'), isTrue);
     expect(store.storageAvailable, isFalse);
@@ -71,17 +96,23 @@ void main() {
     expect(store.profiles, isEmpty);
   });
 
-  test('bounded store evicts oldest; exact same ID is replaced not duplicated', () {
-    String? raw;
-    final store = ProfileStore(read: () => raw, write: (value) => raw = value);
-    for (var i = 0; i < ProfileStore.maxProfiles + 1; i++) {
-      expect(store.remember(profile('device-$i')), isTrue);
-    }
-    expect(store.profiles.length, ProfileStore.maxProfiles);
-    expect(store.contains('device-0'), isFalse);
-    expect(store.remember(profile('device-1')), isTrue);
-    expect(store.profiles.length, ProfileStore.maxProfiles);
-    expect(store.profiles.last.browserDeviceId, 'device-1');
-    expect(raw!.length, lessThanOrEqualTo(ProfileStore.maxStorageChars));
-  });
+  test(
+    'bounded store evicts oldest; exact same ID is replaced not duplicated',
+    () {
+      String? raw;
+      final store = ProfileStore(
+        read: () => raw,
+        write: (value) => raw = value,
+      );
+      for (var i = 0; i < ProfileStore.maxProfiles + 1; i++) {
+        expect(store.remember(profile('device-$i')), isTrue);
+      }
+      expect(store.profiles.length, ProfileStore.maxProfiles);
+      expect(store.contains('device-0'), isFalse);
+      expect(store.remember(profile('device-1')), isTrue);
+      expect(store.profiles.length, ProfileStore.maxProfiles);
+      expect(store.profiles.last.browserDeviceId, 'device-1');
+      expect(raw!.length, lessThanOrEqualTo(ProfileStore.maxStorageChars));
+    },
+  );
 }

@@ -14,11 +14,16 @@ void main() {
     writeProfileStorage('[]');
     const id = 'synthetic-browser-profile-test';
     final store = ProfileStore();
-    expect(store.remember(WebBluetoothProfilePreference(
-      browserDeviceId: id,
-      serviceUuid: '000018f0-0000-1000-8000-00805f9b34fb',
-      characteristicUuid: '00002af1-0000-1000-8000-00805f9b34fb',
-    )), isTrue);
+    expect(
+      store.remember(
+        const WebBluetoothProfilePreference(
+          browserDeviceId: id,
+          serviceUuid: '000018f0-0000-1000-8000-00805f9b34fb',
+          characteristicUuid: '00002af1-0000-1000-8000-00805f9b34fb',
+        ),
+      ),
+      isTrue,
+    );
     final restored = ProfileStore();
     expect(restored.contains(id), isTrue);
     expect(restored.forget(id), isTrue);

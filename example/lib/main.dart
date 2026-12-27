@@ -51,8 +51,9 @@ class PluginLabTransport implements LabTransport {
   @override
   Future<Printer?> chooseUsb() => _thermal.requestWebUsbPrinter();
   @override
-  Future<Printer?> chooseBluetooth() =>
-      _thermal.requestWebBluetoothPrinterAuto(rememberedProfiles: _profiles.profiles);
+  Future<Printer?> chooseBluetooth() => _thermal.requestWebBluetoothPrinterAuto(
+    rememberedProfiles: _profiles.profiles,
+  );
   @override
   Future<Printer?> chooseManual(String service, String? characteristic) =>
       _thermal.requestWebBluetoothPrinter(
@@ -76,12 +77,12 @@ class PluginLabTransport implements LabTransport {
     }
     return result;
   }
+
   @override
   Future<WebBluetoothConnectionDiagnostic> selectWebBluetoothProfile(
     Printer printer,
     WebBluetoothGattTarget target,
-  ) =>
-      _thermal.selectWebBluetoothPrinterProfile(printer, target);
+  ) => _thermal.selectWebBluetoothPrinterProfile(printer, target);
   @override
   bool hasRememberedBluetoothProfile(Printer printer) =>
       _profiles.contains(printer.address);
@@ -89,11 +90,13 @@ class PluginLabTransport implements LabTransport {
   @override
   ProfileSaveResult rememberBluetoothProfile(Printer printer) {
     final profile = _thermal.rememberWebBluetoothPrinterProfile(
-      printer, physicalPrintConfirmed: true,
+      printer,
+      physicalPrintConfirmed: true,
     );
     if (profile == null) return ProfileSaveResult.rejected;
     return _profiles.remember(profile)
-        ? ProfileSaveResult.saved : ProfileSaveResult.sessionOnly;
+        ? ProfileSaveResult.saved
+        : ProfileSaveResult.sessionOnly;
   }
 
   @override
@@ -113,14 +116,13 @@ class PluginLabTransport implements LabTransport {
     Printer printer,
     PaperSize paper,
     bool cut,
-  ) =>
-      _thermal.printWidget(
-        context,
-        printer: printer,
-        widget: const WidgetReceipt(),
-        paperSize: paper,
-        cutAfterPrinted: cut,
-      );
+  ) => _thermal.printWidget(
+    context,
+    printer: printer,
+    widget: const WidgetReceipt(),
+    paperSize: paper,
+    cutAfterPrinted: cut,
+  );
 }
 
 class MyApp extends StatelessWidget {
@@ -129,19 +131,19 @@ class MyApp extends StatelessWidget {
   final bool web;
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'Thermal Print Lab',
-        theme: ThemeData(
-          colorSchemeSeed: const Color(0xFF17684B),
-          useMaterial3: true,
-          brightness: Brightness.light,
-        ),
-        darkTheme: ThemeData(
-          colorSchemeSeed: const Color(0xFF17684B),
-          useMaterial3: true,
-          brightness: Brightness.dark,
-        ),
-        home: PrintLab(transport: transport ?? PluginLabTransport(), web: web),
-      );
+    title: 'Thermal Print Lab',
+    theme: ThemeData(
+      colorSchemeSeed: const Color(0xFF17684B),
+      useMaterial3: true,
+      brightness: Brightness.light,
+    ),
+    darkTheme: ThemeData(
+      colorSchemeSeed: const Color(0xFF17684B),
+      useMaterial3: true,
+      brightness: Brightness.dark,
+    ),
+    home: PrintLab(transport: transport ?? PluginLabTransport(), web: web),
+  );
 }
 
 class PrintLab extends StatefulWidget {
@@ -178,8 +180,8 @@ class _PrintLabState extends State<PrintLab> {
   String? _lastResult;
   WebBluetoothConnectionDiagnostic? _bluetoothDiagnostic;
 
-  bool get _selectedIsWebBle => widget.web &&
-      _selected?.connectionType == ConnectionType.BLE;
+  bool get _selectedIsWebBle =>
+      widget.web && _selected?.connectionType == ConnectionType.BLE;
 
   String _key(Printer p) =>
       '${p.connectionTypeString}:${p.queueName ?? p.address ?? ''}:${p.vendorId ?? ''}:${p.productId ?? ''}';
@@ -304,9 +306,9 @@ class _PrintLabState extends State<PrintLab> {
       });
 
   Future<void> _discover(List<ConnectionType> types) => _perform(() async {
-        await transport.discover(types);
-        if (mounted) setState(() => _status = 'Discovery requested.');
-      });
+    await transport.discover(types);
+    if (mounted) setState(() => _status = 'Discovery requested.');
+  });
 
   void _addNetwork() {
     final host = _host.text.trim();
@@ -341,30 +343,30 @@ class _PrintLabState extends State<PrintLab> {
   }
 
   Future<void> _connect() => _perform(() async {
-        final selected = _selected;
-        if (selected == null) return;
-        setState(() => _rememberEligible = false);
-        final watch = Stopwatch()..start();
-        final webBle =
-            widget.web && selected.connectionType == ConnectionType.BLE;
-        final diagnostic =
-            webBle ? await transport.connectWebBluetooth(selected) : null;
-        final ready = diagnostic?.ready ?? await transport.connect(selected);
-        if (!mounted) return;
-        setState(() {
-          _ready = ready;
-          _approved = false;
-          _bluetoothDiagnostic = diagnostic;
-          _status = diagnostic?.rememberedProfileRejected == true
-              ? '${diagnostic!.message}\nSaved profile rejected; it was removed from this session. Choose a verified profile again.'
-              : diagnostic?.rememberedProfileReused == true
-              ? '${diagnostic!.message}\nRemembered profile revalidated.'
-              : diagnostic?.message ??
-              (ready
-                  ? 'Connection ready (${watch.elapsedMilliseconds} ms).'
-                  : 'Connection failed. Check the printer and try again.');
-        });
-      });
+    final selected = _selected;
+    if (selected == null) return;
+    setState(() => _rememberEligible = false);
+    final watch = Stopwatch()..start();
+    final webBle = widget.web && selected.connectionType == ConnectionType.BLE;
+    final diagnostic = webBle
+        ? await transport.connectWebBluetooth(selected)
+        : null;
+    final ready = diagnostic?.ready ?? await transport.connect(selected);
+    if (!mounted) return;
+    setState(() {
+      _ready = ready;
+      _approved = false;
+      _bluetoothDiagnostic = diagnostic;
+      _status = diagnostic?.rememberedProfileRejected == true
+          ? '${diagnostic!.message}\nSaved profile rejected; it was removed from this session. Choose a verified profile again.'
+          : diagnostic?.rememberedProfileReused == true
+          ? '${diagnostic!.message}\nRemembered profile revalidated.'
+          : diagnostic?.message ??
+                (ready
+                    ? 'Connection ready (${watch.elapsedMilliseconds} ms).'
+                    : 'Connection failed. Check the printer and try again.');
+    });
+  });
 
   Future<void> _chooseBluetoothProfile(WebBluetoothGattTarget target) async {
     final selected = _selected;
@@ -381,14 +383,17 @@ class _PrintLabState extends State<PrintLab> {
         builder: (context) => AlertDialog(
           title: const Text('Use this Bluetooth print profile?'),
           content: Text(
-              'Service: ${target.serviceUuid}\nWrite: ${target.characteristicUuid}\nThis validates the connection only. No print bytes are sent.'),
+            'Service: ${target.serviceUuid}\nWrite: ${target.characteristicUuid}\nThis validates the connection only. No print bytes are sent.',
+          ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel')),
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
             FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Use profile')),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Use profile'),
+            ),
           ],
         ),
       );
@@ -402,8 +407,10 @@ class _PrintLabState extends State<PrintLab> {
       return;
     }
     await _perform(() async {
-      final diagnostic =
-          await transport.selectWebBluetoothProfile(selected, target);
+      final diagnostic = await transport.selectWebBluetoothProfile(
+        selected,
+        target,
+      );
       if (!mounted) return;
       setState(() {
         _ready = diagnostic.ready;
@@ -416,22 +423,21 @@ class _PrintLabState extends State<PrintLab> {
   }
 
   Future<void> _disconnect() => _perform(() async {
-        final selected = _selected;
-        if (selected == null) return;
-        // Even if the native queue cannot close, require a new explicit connect.
-        setState(() {
-          _ready = false;
-          _approved = false;
-          _rememberEligible = false;
-        });
-        await transport.disconnect(selected);
-        if (mounted) {
-          setState(
-            () => _status =
-                'Session closed in this lab. Reconnect before sending.',
-          );
-        }
-      });
+    final selected = _selected;
+    if (selected == null) return;
+    // Even if the native queue cannot close, require a new explicit connect.
+    setState(() {
+      _ready = false;
+      _approved = false;
+      _rememberEligible = false;
+    });
+    await transport.disconnect(selected);
+    if (mounted) {
+      setState(
+        () => _status = 'Session closed in this lab. Reconnect before sending.',
+      );
+    }
+  });
 
   Future<void> _send({bool widgetApi = false}) async {
     final printer = _selected;
@@ -466,21 +472,32 @@ class _PrintLabState extends State<PrintLab> {
           ? 'Transfer accepted; inspect the paper to confirm printing.'
           : 'Transfer incomplete or uncertain. Inspect the paper before reconnecting. No automatic retry.';
       setState(() {
-        _lastResult = '${widgetApi ? 'Widget API' : job.protocol.label} · '
+        _lastResult =
+            '${widgetApi ? 'Widget API' : job.protocol.label} · '
             '${widgetApi ? 'generated raster' : '${job.bytes.length} bytes'} · '
             '${watch.elapsedMilliseconds} ms\n$outcome';
         _status = outcome;
         if (!accepted) _ready = false;
-        _rememberEligible = accepted && _ready && _selectedIsWebBle &&
-            _selected != null && _key(_selected!) == _key(printer);
+        _rememberEligible =
+            accepted &&
+            _ready &&
+            _selectedIsWebBle &&
+            _selected != null &&
+            _key(_selected!) == _key(printer);
       });
     });
   }
 
   Future<void> _rememberProfile() async {
     final selected = _selected;
-    if (_busy || _profileDialogOpen || selected == null ||
-        !_selectedIsWebBle || !_ready || !_rememberEligible) return;
+    if (_busy ||
+        _profileDialogOpen ||
+        selected == null ||
+        !_selectedIsWebBle ||
+        !_ready ||
+        !_rememberEligible) {
+      return;
+    }
     _profileDialogOpen = true;
     bool? confirmed;
     try {
@@ -488,21 +505,33 @@ class _PrintLabState extends State<PrintLab> {
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('Did the printer print correctly?'),
-          content: const Text('Inspect the physical paper and scan any barcode or QR. Save this working Bluetooth profile in this browser only if the test printed correctly. No bytes will be sent.'),
+          content: const Text(
+            'Inspect the physical paper and scan any barcode or QR. Save this working Bluetooth profile in this browser only if the test printed correctly. No bytes will be sent.',
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(context, true),
-              child: const Text('Yes, remember profile')),
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Yes, remember profile'),
+            ),
           ],
         ),
       );
     } finally {
       _profileDialogOpen = false;
     }
-    if (!mounted || confirmed != true || _busy || !_ready ||
-        !_rememberEligible || _selected == null ||
-        _key(_selected!) != _key(selected)) return;
+    if (!mounted ||
+        confirmed != true ||
+        _busy ||
+        !_ready ||
+        !_rememberEligible ||
+        _selected == null ||
+        _key(_selected!) != _key(selected)) {
+      return;
+    }
     // The plugin independently verifies the last successful transmission and
     // current GATT generation; the UI checkbox alone cannot grant a profile.
     await _perform(() async {
@@ -516,7 +545,7 @@ class _PrintLabState extends State<PrintLab> {
           ProfileSaveResult.sessionOnly =>
             'Working profile remembered for this session only. Browser storage is unavailable.',
           ProfileSaveResult.rejected =>
-            'No current verified Bluetooth profile to remember. Connect and run another physical test.',
+            'No current supported Bluetooth profile to remember. Custom manual UUIDs are not remembered; connect and run a physical test for a recognized pair.',
         };
       });
     });
@@ -535,19 +564,19 @@ class _PrintLabState extends State<PrintLab> {
   }
 
   Widget _section(String title, List<Widget> children) => Card(
-        margin: const EdgeInsets.only(bottom: 16),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(title, style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 12),
-              ...children,
-            ],
-          ),
-        ),
-      );
+    margin: const EdgeInsets.only(bottom: 16),
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(title, style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 12),
+          ...children,
+        ],
+      ),
+    ),
+  );
 
   Widget _action(String label, VoidCallback? onPressed) =>
       OutlinedButton(onPressed: _busy ? null : onPressed, child: Text(label));
@@ -720,12 +749,17 @@ class _PrintLabState extends State<PrintLab> {
       ),
       if (_busy) const LinearProgressIndicator(),
       Text(_status),
-      if (_selectedIsWebBle && transport.hasRememberedBluetoothProfile(_selected!))
-        Row(children: [
-          const Expanded(child: Text('Remembered Bluetooth profile')),
-          TextButton(onPressed: _busy ? null : _forgetProfile,
-            child: const Text('Forget profile')),
-        ]),
+      if (_selectedIsWebBle &&
+          transport.hasRememberedBluetoothProfile(_selected!))
+        Row(
+          children: [
+            const Expanded(child: Text('Remembered Bluetooth profile')),
+            TextButton(
+              onPressed: _busy ? null : _forgetProfile,
+              child: const Text('Forget profile'),
+            ),
+          ],
+        ),
       if (_bluetoothDiagnostic case final diagnostic?)
         ExpansionTile(
           initiallyExpanded: !diagnostic.ready,
@@ -733,8 +767,8 @@ class _PrintLabState extends State<PrintLab> {
           subtitle: const Text('UUIDs only; no print bytes or device ID'),
           children: [
             if ((diagnostic.stage ==
-                WebBluetoothConnectionStage.ambiguousWritableTarget ||
-                diagnostic.rememberedProfileRejected) &&
+                        WebBluetoothConnectionStage.ambiguousWritableTarget ||
+                    diagnostic.rememberedProfileRejected) &&
                 diagnostic.matchedTargets.isNotEmpty) ...[
               const Text('Choose Bluetooth print profile'),
               const Text(
@@ -900,129 +934,127 @@ class _PrintLabState extends State<PrintLab> {
   }
 
   Widget _resultPanel() => _section('3. Send one test job', [
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text(
-            'I have checked the selected printer, language and loaded media.',
-          ),
-          value: _approved,
-          onChanged: _busy || _preparing || _job == null || !_ready
-              ? null
-              : (value) => setState(() => _approved = value ?? false),
+    CheckboxListTile(
+      contentPadding: EdgeInsets.zero,
+      title: const Text(
+        'I have checked the selected printer, language and loaded media.',
+      ),
+      value: _approved,
+      onChanged: _busy || _preparing || _job == null || !_ready
+          ? null
+          : (value) => setState(() => _approved = value ?? false),
+    ),
+    FilledButton.icon(
+      icon: const Icon(Icons.print),
+      onPressed: _busy || !_ready || !_approved || _job == null
+          ? null
+          : () => unawaited(_send()),
+      label: const Text('Send prepared bytes'),
+    ),
+    if (_protocol == LabProtocol.escPos)
+      ExpansionTile(
+        title: const Text('Separate widget API test'),
+        subtitle: const Text(
+          'Uses the sample receipt below, not the prepared raw bytes. Byte count depends on runtime rasterization.',
         ),
-        FilledButton.icon(
-          icon: const Icon(Icons.print),
-          onPressed: _busy || !_ready || !_approved || _job == null
-              ? null
-              : () => unawaited(_send()),
-          label: const Text('Send prepared bytes'),
-        ),
-        if (_protocol == LabProtocol.escPos)
-          ExpansionTile(
-            title: const Text('Separate widget API test'),
-            subtitle: const Text(
-              'Uses the sample receipt below, not the prepared raw bytes. Byte count depends on runtime rasterization.',
-            ),
-            children: [
-              const WidgetReceipt(),
-              _action(
-                'Send widget test',
-                _ready && _approved && _job != null
-                    ? () => unawaited(_send(widgetApi: true))
-                    : null,
-              ),
-            ],
+        children: [
+          const WidgetReceipt(),
+          _action(
+            'Send widget test',
+            _ready && _approved && _job != null
+                ? () => unawaited(_send(widgetApi: true))
+                : null,
           ),
-        if (_lastResult != null)
-          SelectableText(
-            _lastResult!,
-            style: Theme.of(context).textTheme.bodyLarge,
-          ),
-        if (_selectedIsWebBle && _rememberEligible && _ready)
-          _action('Remember working profile',
-              () => unawaited(_rememberProfile())),
-        const Text(
-          'An accepted transfer is not proof that paper printed. Check the physical result and scan the printed barcode / QR. A failed or uncertain transfer never retries automatically.',
-        ),
-      ]);
+        ],
+      ),
+    if (_lastResult != null)
+      SelectableText(
+        _lastResult!,
+        style: Theme.of(context).textTheme.bodyLarge,
+      ),
+    if (_selectedIsWebBle && _rememberEligible && _ready)
+      _action('Remember working profile', () => unawaited(_rememberProfile())),
+    const Text(
+      'An accepted transfer is not proof that paper printed. Check the physical result and scan the printed barcode / QR. A failed or uncertain transfer never retries automatically.',
+    ),
+  ]);
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Thermal Print Lab')),
-        body: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1080),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final wide = constraints.maxWidth >= 820;
-                  return SingleChildScrollView(
-                    padding: const EdgeInsets.all(12),
-                    child: wide
-                        ? Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(child: _devicesPanel()),
-                              const SizedBox(width: 16),
-                              Expanded(
-                                child: Column(
-                                  children: [_jobPanel(), _resultPanel()],
-                                ),
-                              ),
-                            ],
-                          )
-                        : Column(
-                            children: [
-                              _devicesPanel(),
-                              _jobPanel(),
-                              _resultPanel(),
-                            ],
+    appBar: AppBar(title: const Text('Thermal Print Lab')),
+    body: SafeArea(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1080),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final wide = constraints.maxWidth >= 820;
+              return SingleChildScrollView(
+                padding: const EdgeInsets.all(12),
+                child: wide
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: _devicesPanel()),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Column(
+                              children: [_jobPanel(), _resultPanel()],
+                            ),
                           ),
-                  );
-                },
-              ),
-            ),
+                        ],
+                      )
+                    : Column(
+                        children: [
+                          _devicesPanel(),
+                          _jobPanel(),
+                          _resultPanel(),
+                        ],
+                      ),
+              );
+            },
           ),
         ),
-      );
+      ),
+    ),
+  );
 }
 
 class WidgetReceipt extends StatelessWidget {
   const WidgetReceipt({super.key});
   @override
   Widget build(BuildContext context) => Material(
-        color: Colors.white,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 360),
-          child: const Padding(
-            padding: EdgeInsets.all(12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'WIDGET TEST',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Colors.black,
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                Divider(color: Colors.black),
-                Text(
-                  'Apple              1.00\nBanana             0.50\nTOTAL              1.50',
-                  style:
-                      TextStyle(color: Colors.black, fontFamily: 'monospace'),
-                ),
-                Text(
-                  'DEMO - NOT A SALE',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.black),
-                ),
-              ],
+    color: Colors.white,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 360),
+      child: const Padding(
+        padding: EdgeInsets.all(12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'WIDGET TEST',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.black,
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+              ),
             ),
-          ),
+            Divider(color: Colors.black),
+            Text(
+              'Apple              1.00\nBanana             0.50\nTOTAL              1.50',
+              style: TextStyle(color: Colors.black, fontFamily: 'monospace'),
+            ),
+            Text(
+              'DEMO - NOT A SALE',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.black),
+            ),
+          ],
         ),
-      );
+      ),
+    ),
+  );
 }
