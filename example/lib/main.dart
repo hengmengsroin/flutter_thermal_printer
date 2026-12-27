@@ -11,6 +11,51 @@ import 'profile_store.dart';
 
 enum ProfileSaveResult { saved, sessionOnly, rejected }
 
+/// Experimental, per-test transfer settings, never persisted.
+enum LabBleTuning {
+  conservative('Conservative (default)', null, null),
+  noDelay20('Trial: 20 bytes, no delay', 20, 0),
+  chunk64('Trial: 64 bytes, 5 ms delay', 64, 5),
+  chunk128('Trial: 128 bytes, 5 ms delay', 128, 5);
+
+  const LabBleTuning(this.label, this.chunkSize, this.delayMs);
+  final String label;
+  final int? chunkSize;
+  final int? delayMs;
+
+  WebBleTransferOptions? get options {
+    final size = chunkSize;
+    final delay = delayMs;
+    if (size == null || delay == null) return null;
+    return WebBleTransferOptions(
+      chunkSize: size, interChunkDelay: Duration(milliseconds: delay),
+    );
+  }
+}
+
+class LabWidgetResult {
+  const LabWidgetResult({
+    required this.accepted,
+    required this.byteCount,
+    required this.widthDots,
+    required this.heightDots,
+    required this.captureDuration,
+    required this.encodeDuration,
+    required this.transferDuration,
+    this.transferAttempted = true,
+  });
+  final bool accepted;
+  final int byteCount;
+  final int widthDots;
+  final int heightDots;
+  final Duration captureDuration;
+  final Duration encodeDuration;
+  final Duration transferDuration;
+  final bool transferAttempted;
+}
+
+
+
 void main() => runApp(const MyApp());
 
 /// Small boundary so the example can be exercised without hardware.
@@ -32,13 +77,17 @@ abstract class LabTransport {
   ProfileSaveResult rememberBluetoothProfile(Printer printer);
   bool forgetBluetoothProfile(Printer printer);
   Future<void> disconnect(Printer printer);
-  Future<bool> send(Printer printer, LabJob job);
-  Future<bool> sendWidget(
+  Future<bool> send(Printer printer, LabJob job, {
+    WebBleTransferOptions? options,
+  });
+  Future<LabWidgetResult> sendWidget(
     BuildContext context,
     Printer printer,
     PaperSize paper,
-    bool cut,
-  );
+    bool cut, {
+    WebBleTransferOptions? options,
+    required bool Function() canTransfer,
+  });
 }
 
 class PluginLabTransport implements LabTransport {
@@ -108,21 +157,52 @@ class PluginLabTransport implements LabTransport {
   @override
   Future<void> disconnect(Printer printer) => _thermal.disconnect(printer);
   @override
-  Future<bool> send(Printer printer, LabJob job) =>
-      _thermal.printData(printer, job.bytes, longData: job.longData);
+  Future<bool> send(Printer printer, LabJob job, {
+    WebBleTransferOptions? options,
+  }) =>
+      _thermal.printData(printer, job.bytes, longData: job.longData,
+        webBleTransferOptions: options);
   @override
-  Future<bool> sendWidget(
+  Future<LabWidgetResult> sendWidget(
     BuildContext context,
     Printer printer,
     PaperSize paper,
-    bool cut,
-  ) => _thermal.printWidget(
-    context,
-    printer: printer,
-    widget: const WidgetReceipt(),
-    paperSize: paper,
-    cutAfterPrinted: cut,
-  );
+    bool cut, {
+    WebBleTransferOptions? options,
+    required bool Function() canTransfer,
+  }) async {
+    final prepared = await _thermal.prepareWidgetPrint(
+      context,
+      printer: printer,
+      widget: const WidgetReceipt(),
+      paperSize: paper,
+      cutAfterPrinted: cut,
+    );
+    // The very bytes counted below are the only bytes sent. No recapture,
+    // fallback, or resend. Do not transmit after the screen is disposed.
+    final watch = Stopwatch()..start();
+    var accepted = false;
+    final transferAttempted = context.mounted && canTransfer();
+    if (transferAttempted) {
+      try {
+        accepted = await _thermal.printData(printer, prepared.bytes,
+            longData: true, webBleTransferOptions: options);
+      } catch (_) {
+        // Preserve timing and byte count even on an uncertain transfer.
+      }
+    }
+    watch.stop();
+    return LabWidgetResult(
+      accepted: accepted,
+      byteCount: prepared.bytes.length,
+      widthDots: prepared.widthDots,
+      heightDots: prepared.heightDots,
+      captureDuration: prepared.captureDuration,
+      encodeDuration: prepared.encodeDuration,
+      transferDuration: transferAttempted ? watch.elapsed : Duration.zero,
+      transferAttempted: transferAttempted,
+    );
+  }
 }
 
 class MyApp extends StatelessWidget {
@@ -168,6 +248,7 @@ class _PrintLabState extends State<PrintLab> {
   LabSample _sample = LabSample.receipt;
   PaperSize _paper = PaperSize.mm58;
   LabJob? _job;
+  LabBleTuning _bleTuning = LabBleTuning.conservative;
   bool _cut = false;
   bool _ready = false;
   bool _approved = false;
@@ -211,6 +292,7 @@ class _PrintLabState extends State<PrintLab> {
             _ready = false;
             _approved = false;
             _rememberEligible = false;
+            _bleTuning = LabBleTuning.conservative;
             _status = 'Printer disconnected. Connect again before sending.';
           }
         }
@@ -285,6 +367,7 @@ class _PrintLabState extends State<PrintLab> {
     _approved = false;
     _bluetoothDiagnostic = null;
     _rememberEligible = false;
+    _bleTuning = LabBleTuning.conservative;
     _lastResult = null;
     _status = 'Selected ${printer.name ?? 'printer'}. Connect explicitly.';
   }
@@ -430,6 +513,7 @@ class _PrintLabState extends State<PrintLab> {
       _ready = false;
       _approved = false;
       _rememberEligible = false;
+      _bleTuning = LabBleTuning.conservative;
     });
     await transport.disconnect(selected);
     if (mounted) {
@@ -450,6 +534,11 @@ class _PrintLabState extends State<PrintLab> {
         (widgetApi && job.protocol != LabProtocol.escPos)) {
       return;
     }
+    final tuning = _selectedIsWebBle
+        ? _bleTuning : LabBleTuning.conservative;
+    final options = tuning.options;
+    final paper = _paper;
+    final cut = _cut;
     await _perform(() async {
       // Admission is consumed *before* invoking a print API. No repeats,
       // background retries, implicit connect, or overlapping lab operations.
@@ -460,24 +549,42 @@ class _PrintLabState extends State<PrintLab> {
       });
       final watch = Stopwatch()..start();
       bool accepted = false;
+      LabWidgetResult? widgetResult;
       try {
-        accepted = widgetApi
-            ? await transport.sendWidget(context, printer, _paper, _cut)
-            : await transport.send(printer, job);
+        if (widgetApi) {
+          widgetResult = await transport.sendWidget(context, printer, paper, cut,
+              options: options,
+              canTransfer: () => mounted && _ready && _selected != null &&
+                  _key(_selected!) == _key(printer));
+          accepted = widgetResult.accepted;
+        } else {
+          accepted = await transport.send(printer, job, options: options);
+        }
       } catch (_) {
         // Once admitted, an exception is also an uncertain delivery.
       }
       if (!mounted) return;
       final outcome = accepted
           ? 'Transfer accepted; inspect the paper to confirm printing.'
-          : 'Transfer incomplete or uncertain. Inspect the paper before reconnecting. No automatic retry.';
+          : widgetResult?.transferAttempted == false
+              ? 'Connection changed during preparation; no transfer was attempted. Reconnect before sending.'
+              : 'Transfer incomplete or uncertain. Inspect the paper before reconnecting. No automatic retry.';
+      final report = widgetResult;
+      final timing = report != null
+          ? 'Widget API · ${report.byteCount} bytes · ${report.widthDots} × ${report.heightDots} dots\n'
+            'Capture: ${report.captureDuration.inMilliseconds} ms · '
+            'Encode: ${report.encodeDuration.inMilliseconds} ms · '
+            'Transfer: ${report.transferDuration.inMilliseconds} ms'
+          : widgetApi
+              ? 'Widget API · preparation did not complete · ${watch.elapsedMilliseconds} ms'
+              : '${job.protocol.label} · ${job.bytes.length} bytes · Transfer: ${watch.elapsedMilliseconds} ms';
       setState(() {
-        _lastResult =
-            '${widgetApi ? 'Widget API' : job.protocol.label} · '
-            '${widgetApi ? 'generated raster' : '${job.bytes.length} bytes'} · '
-            '${watch.elapsedMilliseconds} ms\n$outcome';
+        _lastResult = '$timing\n${widget.web && printer.connectionType == ConnectionType.BLE ? 'BLE setting: ${tuning.label}\n' : ''}$outcome';
         _status = outcome;
-        if (!accepted) _ready = false;
+        if (!accepted) {
+          _ready = false;
+          _bleTuning = LabBleTuning.conservative;
+        }
         _rememberEligible =
             accepted &&
             _ready &&
@@ -934,10 +1041,29 @@ class _PrintLabState extends State<PrintLab> {
   }
 
   Widget _resultPanel() => _section('3. Send one test job', [
+    if (_selectedIsWebBle) ...[
+      DropdownButtonFormField<LabBleTuning>(
+        key: ValueKey(_bleTuning),
+        isExpanded: true,
+        initialValue: _bleTuning,
+        decoration: const InputDecoration(labelText: 'Browser BLE transfer tuning'),
+        items: [for (final tuning in LabBleTuning.values)
+          DropdownMenuItem(value: tuning, child: Text(tuning.label))],
+        onChanged: _busy || !_ready ? null : (tuning) {
+          if (tuning == null || tuning == _bleTuning) return;
+          setState(() {
+            _bleTuning = tuning;
+            _approved = false;
+          });
+        },
+      ),
+      const Text('Trials are explicit and require a writable characteristic with acknowledged writes. Larger chunks may fail on some printers. Test the paper after each job. The conservative default is restored for a new selection, disconnect or failed transfer; tuning is not saved or retried.'),
+      const SizedBox(height: 8),
+    ],
     CheckboxListTile(
       contentPadding: EdgeInsets.zero,
       title: const Text(
-        'I have checked the selected printer, language and loaded media.',
+        'I have checked the selected printer, language, media and transfer setting.',
       ),
       value: _approved,
       onChanged: _busy || _preparing || _job == null || !_ready
@@ -955,7 +1081,7 @@ class _PrintLabState extends State<PrintLab> {
       ExpansionTile(
         title: const Text('Separate widget API test'),
         subtitle: const Text(
-          'Uses the sample receipt below, not the prepared raw bytes. Byte count depends on runtime rasterization.',
+          'Uses the sample receipt below, not the prepared raw bytes. Captures once, encodes once, sends those exact bytes, and reports each phase separately.',
         ),
         children: [
           const WidgetReceipt(),
