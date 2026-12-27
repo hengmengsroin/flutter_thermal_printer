@@ -20,6 +20,7 @@ abstract class LabTransport {
   Future<void> discover(List<ConnectionType> types);
   Future<void> stop();
   Future<bool> connect(Printer printer);
+  Future<WebBluetoothConnectionDiagnostic> connectWebBluetooth(Printer printer);
   Future<void> disconnect(Printer printer);
   Future<bool> send(Printer printer, LabJob job);
   Future<bool> sendWidget(
@@ -54,6 +55,9 @@ class PluginLabTransport implements LabTransport {
   Future<void> stop() => _thermal.stopScan();
   @override
   Future<bool> connect(Printer printer) => _thermal.connect(printer);
+  @override
+  Future<WebBluetoothConnectionDiagnostic> connectWebBluetooth(Printer printer) =>
+      _thermal.connectWebBluetoothPrinter(printer);
   @override
   Future<void> disconnect(Printer printer) => _thermal.disconnect(printer);
   @override
@@ -126,6 +130,7 @@ class _PrintLabState extends State<PrintLab> {
   int _prepareVersion = 0;
   String _status = 'Select a printer. No job is sent automatically.';
   String? _lastResult;
+  WebBluetoothConnectionDiagnostic? _bluetoothDiagnostic;
 
   String _key(Printer p) =>
       '${p.connectionTypeString}:${p.queueName ?? p.address ?? ''}:${p.vendorId ?? ''}:${p.productId ?? ''}';
@@ -226,6 +231,7 @@ class _PrintLabState extends State<PrintLab> {
     _selected = printer;
     _ready = false;
     _approved = false;
+    _bluetoothDiagnostic = null;
     _lastResult = null;
     _status = 'Selected ${printer.name ?? 'printer'}. Connect explicitly.';
   }
@@ -287,14 +293,19 @@ class _PrintLabState extends State<PrintLab> {
         final selected = _selected;
         if (selected == null) return;
         final watch = Stopwatch()..start();
-        final ready = await transport.connect(selected);
+        final webBle = widget.web && selected.connectionType == ConnectionType.BLE;
+        final diagnostic = webBle
+            ? await transport.connectWebBluetooth(selected)
+            : null;
+        final ready = diagnostic?.ready ?? await transport.connect(selected);
         if (!mounted) return;
         setState(() {
           _ready = ready;
           _approved = false;
-          _status = ready
+          _bluetoothDiagnostic = diagnostic;
+          _status = diagnostic?.message ?? (ready
               ? 'Connection ready (${watch.elapsedMilliseconds} ms).'
-              : 'Connection failed or printer profile unavailable. Select a supported device or use Advanced UUIDs.';
+              : 'Connection failed. Check the printer and try again.');
         });
       });
 
@@ -542,6 +553,25 @@ class _PrintLabState extends State<PrintLab> {
       ),
       if (_busy) const LinearProgressIndicator(),
       Text(_status),
+      if (_bluetoothDiagnostic case final diagnostic?)
+        ExpansionTile(
+          initiallyExpanded: !diagnostic.ready,
+          title: const Text('Bluetooth GATT diagnostics'),
+          subtitle: const Text('UUIDs only; no print bytes or device ID'),
+          children: [
+            const Text('Requested services'),
+            SelectableText(diagnostic.requestedServices.join('\n')),
+            const Text('Observed permitted services'),
+            SelectableText(diagnostic.observedServices.isEmpty
+                ? 'None observed'
+                : diagnostic.observedServices.join('\n')),
+            const Text('Observable writable targets (service / characteristic)'),
+            SelectableText(diagnostic.observedWritableTargets.isEmpty
+                ? 'None observed'
+                : diagnostic.observedWritableTargets.join('\n')),
+            const Text('The browser cannot enumerate ungranted services. Use a native BLE inspector or vendor documentation for unknown UUIDs.'),
+          ],
+        ),
     ]);
   }
 

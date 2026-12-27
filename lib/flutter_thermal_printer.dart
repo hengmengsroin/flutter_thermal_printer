@@ -11,12 +11,14 @@ import 'package:screenshot/screenshot.dart';
 import 'printer_manager.dart';
 import 'utils/ble_config.dart';
 import 'utils/printer.dart';
+import 'web/web_bluetooth_diagnostic.dart';
 
 export 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
 export 'package:flutter_thermal_printer/network/network_printer.dart';
 export 'package:flutter_thermal_printer/utils/ble_config.dart';
 export 'package:flutter_thermal_printer/utils/printer.dart';
 export 'package:universal_ble/universal_ble.dart';
+export 'web/web_bluetooth_diagnostic.dart';
 
 /// Main class for thermal printer operations across all platforms
 ///
@@ -132,6 +134,17 @@ class FlutterThermalPrinter {
   /// Connect validates the unique writable transport, and never prints.
   Future<Printer?> requestWebBluetoothPrinterAuto() =>
       PrinterManager.instance.requestWebBluetoothPrinterAuto();
+
+  /// Connects a browser-selected BLE printer and validates its writable GATT
+  /// target without sending bytes. The result distinguishes link failure, GATT
+  /// discovery failure, missing/ambiguous match and ready transport.
+  Future<WebBluetoothConnectionDiagnostic> connectWebBluetoothPrinter(
+    Printer printer, {
+    Duration? connectionTimeout,
+  }) => PrinterManager.instance.connectWebBluetoothPrinter(
+    printer,
+    connectionTimeout: connectionTimeout,
+  );
 
   /// Get available printers. On Web this lists selected BLE and authorized USB printers.
   /// NETWORK includes installed macOS and Windows

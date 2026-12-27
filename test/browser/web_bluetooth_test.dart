@@ -25,6 +25,7 @@ class _BrowserBle extends FakeBlePlatform {
   bool missingKnownPair = false;
   bool readOnly = false;
   bool discoveryDenied = false;
+  bool rejectConnection = false;
   bool withoutResponse = false;
   bool failWrite = false;
   Completer<void>? firstWriteStarted;
@@ -59,6 +60,22 @@ class _BrowserBle extends FakeBlePlatform {
   Future<List<BleDevice>> getSystemDevices(List<String>? withServices) async {
     systemCalls++;
     throw StateError('No browser system device enumeration');
+  }
+
+  @override
+  Future<void> connect(
+    String deviceId, {
+    Duration? connectionTimeout,
+    bool autoConnect = false,
+    ConnectionPlatformConfig? platformConfig,
+  }) async {
+    if (rejectConnection) throw StateError('private-browser-device-id');
+    await super.connect(
+      deviceId,
+      connectionTimeout: connectionTimeout,
+      autoConnect: autoConnect,
+      platformConfig: platformConfig,
+    );
   }
 
   @override
@@ -250,6 +267,56 @@ void main() {
       expect(ble.writes.last, [10]);
     },
   );
+
+  test('explicit diagnostic distinguishes link failure without exposing ID', () async {
+    ble.rejectConnection = true;
+    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+    final report = await thermal.connectWebBluetoothPrinter(printer);
+    expect(report.stage, WebBluetoothConnectionStage.gattConnectionFailed);
+    expect(report.observedServices, isEmpty);
+    expect(report.message, isNot(contains('private-browser-device-id')));
+    expect(ble.discoverServicesCalls, 0);
+    expect(ble.writes, isEmpty);
+  });
+
+  test('diagnostic identifies GATT property ambiguity with UUIDs only', () async {
+    ble.secondKnownPair = true;
+    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+    final report = await thermal.connectWebBluetoothPrinter(printer);
+    expect(report.stage, WebBluetoothConnectionStage.ambiguousWritableTarget);
+    expect(report.observedServices, contains(FakeBlePlatform.serviceId));
+    expect(report.observedWritableTargets, contains(
+      '${FakeBlePlatform.serviceId} / ${FakeBlePlatform.characteristicId}',
+    ));
+    expect(report.requestedServices, hasLength(3));
+    expect(report.observedWritableTargets.join(' '), isNot(contains(ble.id)));
+    expect(ble.writes, isEmpty);
+  });
+
+  test('diagnostic distinguishes missing pair and service permission failure', () async {
+    ble.missingKnownPair = true;
+    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+    final missing = await thermal.connectWebBluetoothPrinter(printer);
+    expect(missing.stage, WebBluetoothConnectionStage.noWritableTarget);
+    expect(missing.observedServices, contains(FakeBlePlatform.serviceId));
+    ble.discoveryDenied = true;
+    final denied = await thermal.connectWebBluetoothPrinter(printer);
+    expect(denied.stage, WebBluetoothConnectionStage.gattDiscoveryFailed);
+    expect(denied.observedServices, isEmpty);
+    expect(ble.writes, isEmpty);
+  });
+
+  test('explicit manual diagnostic validates documented target without writing', () async {
+    ble.ambiguous = true;
+    final printer = await select(characteristic: 'ff02');
+    final report = await thermal.connectWebBluetoothPrinter(printer);
+    expect(report.ready, isTrue);
+    expect(report.observedWritableTargets, contains(
+      '${FakeBlePlatform.serviceId} / ${FakeBlePlatform.characteristicId}',
+    ));
+    expect(ble.writes, isEmpty);
+    await thermal.disconnect(printer);
+  });
 
   test('refresh never prompts or invokes unavailable native scan', () async {
     await thermal.getPrinters();

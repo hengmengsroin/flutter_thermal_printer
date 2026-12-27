@@ -6,13 +6,18 @@ import 'package:flutter_thermal_printer_example/main.dart';
 import 'package:flutter_thermal_printer_example/lab_job.dart';
 
 class FakeTransport implements LabTransport {
-  FakeTransport({this.accepted = true});
-  final bool accepted;
-  final printer = Printer(
+  FakeTransport({
+    this.accepted = true,
+    this.webBleStage = WebBluetoothConnectionStage.ready,
+    ConnectionType type = ConnectionType.USB,
+  }) : printer = Printer(
     address: 'synthetic',
     name: 'Demo printer',
-    connectionType: ConnectionType.USB,
+    connectionType: type,
   );
+  final bool accepted;
+  final WebBluetoothConnectionStage webBleStage;
+  final Printer printer;
   int choices = 0;
   int connections = 0;
   int sends = 0;
@@ -45,6 +50,15 @@ class FakeTransport implements LabTransport {
   Future<bool> connect(Printer printer) async {
     connections++;
     return true;
+  }
+
+  @override
+  Future<WebBluetoothConnectionDiagnostic> connectWebBluetooth(Printer printer) async {
+    connections++;
+    return WebBluetoothConnectionDiagnostic(
+      webBleStage,
+      requestedServices: ['0000ff00-0000-1000-8000-00805f9b34fb'],
+    );
   }
 
   @override
@@ -150,6 +164,32 @@ void main() {
     expect(button.onPressed, isNull);
     await tester.pump(const Duration(seconds: 3));
     expect(fake.sends, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('failed BLE target shows actionable diagnostics and cannot print', (tester) async {
+    await tester.runAsync(CapabilityProfile.load);
+    final fake = FakeTransport(
+      type: ConnectionType.BLE,
+      webBleStage: WebBluetoothConnectionStage.noWritableTarget,
+    );
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MyApp(transport: fake, web: true));
+    await tester.pumpAndSettle();
+    await tap(tester, 'Scan Bluetooth');
+    await tap(tester, 'Connect');
+    expect(find.textContaining('no supported writable printer target'), findsOneWidget);
+    expect(find.text('Bluetooth GATT diagnostics'), findsOneWidget);
+    expect(find.text('None observed'), findsNWidgets(2));
+    expect(fake.sends, 0);
+    final button = tester.widget<FilledButton>(
+      find.ancestor(
+        of: find.text('Send prepared bytes'),
+        matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+      ),
+    );
+    expect(button.onPressed, isNull);
     expect(tester.takeException(), isNull);
   });
 
