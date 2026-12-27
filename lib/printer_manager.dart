@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:universal_ble/universal_ble.dart';
 
 // dart.library.html is false under wasm, so key on ffi instead.
+import 'Windows/queue_identity.dart';
 import 'Windows/windows_stub.dart'
     if (dart.library.ffi) 'Windows/windows_platform.dart';
 import 'flutter_thermal_printer_platform_interface.dart';
@@ -91,8 +92,14 @@ class PrinterManager {
   /// paused or offline.
   bool _windowsQueueReady(Printer printer) {
     try {
+      final destination = windowsQueueDestination(printer);
+      if (destination == null) {
+        return false;
+      }
       return PrinterNames(PRINTER_ENUM_LOCAL).all().any(
-        (queue) => queue.name == printer.name && (queue.isConnected ?? false),
+        (queue) =>
+            windowsQueueDestination(queue) == destination &&
+            (queue.isConnected ?? false),
       );
     } catch (e) {
       log('Failed to read Windows printer state: $e');
@@ -251,7 +258,15 @@ class PrinterManager {
     if (chunkSize != null && chunkSize < 1) {
       throw ArgumentError.value(chunkSize, 'chunkSize', 'must be at least 1');
     }
-    final key = '${printer.connectionType?.name}|${printer.address}';
+    final windowsQueue =
+        Platform.isWindows &&
+            (_usesSystemQueue(printer) ||
+                printer.connectionType == ConnectionType.USB)
+        ? windowsQueueDestination(printer)
+        : null;
+    final key = windowsQueue == null
+        ? '${printer.connectionType?.name}|${printer.address}'
+        : 'windows-queue|$windowsQueue';
     final job = (_printQueues[key] ?? Future<void>.value()).then(
       (_) =>
           _sendData(printer, bytes, longData: longData, chunkSize: chunkSize),
@@ -281,7 +296,11 @@ class PrinterManager {
         printer.connectionType == ConnectionType.USB) {
       try {
         if (Platform.isWindows) {
-          return await printRawWin32(printer.name!, bytes);
+          final destination = windowsQueueDestination(printer);
+          if (destination == null) {
+            return false;
+          }
+          return await printRawWin32(destination, bytes);
         }
         return await FlutterThermalPrinterPlatform.instance.printText(
           printer,

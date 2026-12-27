@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_thermal_printer/Windows/printers_data.dart';
+import 'package:flutter_thermal_printer/Windows/queue_identity.dart';
 import 'package:flutter_thermal_printer/utils/printer.dart';
 
 Printer queue(String port, {int status = 0, int attributes = 0}) =>
@@ -33,6 +34,27 @@ void main() {
     expect(queue('USB001', status: 0x1000).isConnected, isFalse);
     expect(queue('USB001', attributes: 0x400).isConnected, isFalse);
   });
+
+  test(
+    'explicit system queue stays authoritative after renaming the display alias',
+    () {
+      final printer = queue('USB001');
+      final renamed = printer.copyWith(name: 'Front desk');
+      final restored = Printer.fromJson(renamed.toJson());
+      expect(windowsQueueDestination(restored), printer.queueName);
+      expect(
+        windowsQueueDestination(Printer(queueName: 'Native queue')),
+        'Native queue',
+      );
+      expect(
+        windowsQueueDestination(Printer(queueName: '', name: 'Legacy')),
+        'Legacy',
+      );
+      expect(windowsQueueDestination(Printer(name: 'Legacy')), 'Legacy');
+      expect(windowsQueueDestination(Printer(name: '')), isNull);
+      expect(windowsQueueDestination(Printer()), isNull);
+    },
+  );
 
   test('a saved Windows queue keeps its type and spooler routing', () {
     final restored = Printer.fromJson(queue('USB001').toJson());
