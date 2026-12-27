@@ -44,7 +44,20 @@ class PrinterManager {
   final Map<String, StreamSubscription<bool>> _bleConnectionSubscriptions =
       <String, StreamSubscription<bool>>{};
   Timer? _bleStateSyncTimer;
-  bool _isBleStateSyncInProgress = false;
+  // Native scanner ownership is separate from explicitly connected printers.
+  int _nativeBleScanGeneration = 0;
+  int? _nativeBleSyncInProgress;
+  Future<void> _nativeBleScanTail = Future<void>.value();
+
+  bool _isNativeBleScanCurrent(int generation) =>
+      generation == _nativeBleScanGeneration;
+
+  Future<void> _queueNativeBleScanOperation(Future<void> Function() operation) {
+    final task = _nativeBleScanTail.then((_) => operation());
+    // A failed scan operation must not prevent a later stop or restart.
+    _nativeBleScanTail = task.then<void>((_) {}, onError: (_) {});
+    return task;
+  }
   static const Duration _bleStateSyncInterval = Duration(seconds: 3);
 
   /// A disconnected BLE printer unseen for this many syncs (~30 s) is dropped.
@@ -249,10 +262,16 @@ class PrinterManager {
     }
     try {
       if (stopBle) {
-        await _stopBleStateSync();
-        await _bleSubscription?.cancel();
+        _nativeBleScanGeneration++;
+        final subscription = _bleSubscription;
         _bleSubscription = null;
-        await UniversalBle.stopScan();
+        // Queue the native stop immediately, behind any in-flight start.
+        // A new scan requested while cleanup awaits must run after this stop.
+        await Future.wait<void>([
+          _queueNativeBleScanOperation(UniversalBle.stopScan),
+          _stopBleStateSync(),
+          if (subscription != null) subscription.cancel(),
+        ]);
       }
       if (stopUsb) {
         _queueScanGeneration++;
@@ -761,6 +780,9 @@ class PrinterManager {
       }
       return;
     }
+    final bleGeneration = connectionTypes.contains(ConnectionType.BLE)
+        ? ++_nativeBleScanGeneration
+        : null;
     _queueScanGeneration++;
     await _usbSubscription?.cancel();
     _usbSubscription = null;
@@ -781,8 +803,8 @@ class PrinterManager {
       await _pollPrinters(refreshDuration, _androidUsbPrinters);
     }
 
-    if (connectionTypes.contains(ConnectionType.BLE)) {
-      await _getBLEPrinters(androidUsesFineLocation);
+    if (bleGeneration != null && _isNativeBleScanCurrent(bleGeneration)) {
+      await _getBLEPrinters(androidUsesFineLocation, bleGeneration);
     }
   }
 
@@ -870,13 +892,27 @@ class PrinterManager {
   }
 
   /// Universal BLE scanner implementation for all platforms
-  Future<void> _getBLEPrinters(bool androidUsesFineLocation) async {
+  Future<void> _getBLEPrinters(
+    bool androidUsesFineLocation,
+    int generation,
+  ) async {
+    if (!_isNativeBleScanCurrent(generation)) {
+      return;
+    }
+    final previous = _bleSubscription;
+    _bleSubscription = null;
+    _bleStateSyncTimer?.cancel();
+    _bleStateSyncTimer = null;
     try {
-      await _bleSubscription?.cancel();
-      _bleSubscription = null;
+      await previous?.cancel();
+      if (!_isNativeBleScanCurrent(generation)) {
+        return;
+      }
 
-      // Check bluetooth availability
       final availability = await UniversalBle.getBluetoothAvailabilityState();
+      if (!_isNativeBleScanCurrent(generation)) {
+        return;
+      }
       switch (availability) {
         case AvailabilityState.poweredOff:
           throw Exception('Bluetooth is turned off. Please enable Bluetooth.');
@@ -886,7 +922,6 @@ class PrinterManager {
           throw Exception('Bluetooth LE is not supported on this device.');
         case AvailabilityState.poweredOn:
           break;
-        // Transient states: let the scan start, or fail with the real cause.
         case AvailabilityState.unknown:
         case AvailabilityState.resetting:
           log('Bluetooth state is $availability; scanning anyway');
@@ -894,34 +929,37 @@ class PrinterManager {
 
       // A new scan gives every listed printer a fresh ~30 s to be seen.
       _bleMissedSyncs.clear();
-      await _syncBleDevicesAndConnectionState();
-      _startBleStateSync();
+      await _syncBleDevicesAndConnectionState(generation);
+      if (!_isNativeBleScanCurrent(generation)) {
+        return;
+      }
 
-      // Stop any ongoing scan
-      await UniversalBle.stopScan();
+      await _queueNativeBleScanOperation(() async {
+        if (!_isNativeBleScanCurrent(generation)) {
+          return;
+        }
+        await UniversalBle.stopScan();
+        if (!_isNativeBleScanCurrent(generation)) {
+          return;
+        }
 
-      // Start scanning
-      await UniversalBle.startScan(
-        platformConfig: PlatformConfig(
-          android: AndroidOptions(
-            requestLocationPermission: androidUsesFineLocation,
-          ),
-        ),
-      );
-      log('Started BLE scan');
-
-      sortDevices();
-
-      // Listen to scan results using universal_ble
-      _bleSubscription = UniversalBle.scanStream.listen(
-        (scanResult) async {
-          if (scanResult.name?.isNotEmpty ?? false) {
-            _bleMissedSyncs.remove(scanResult.deviceId);
-            // Printers already listed get their state from the connection
-            // listener; only ask the platform about new ones.
+        // Subscribe before startScan: some native stacks report the first
+        // advertisement before their start operation completes.
+        final subscription = UniversalBle.scanStream.listen(
+          (scanResult) async {
+            if (!_isNativeBleScanCurrent(generation) ||
+                !(scanResult.name?.isNotEmpty ?? false)) {
+              return;
+            }
+            // Printers already listed get state from the connection listener;
+            // only ask the platform about new ones.
             final isConnected =
                 _findBlePrinter(scanResult.deviceId)?.isConnected ??
                 await _isBleDeviceConnected(scanResult.deviceId);
+            if (!_isNativeBleScanCurrent(generation)) {
+              return;
+            }
+            _bleMissedSyncs.remove(scanResult.deviceId);
             _updateOrAddPrinter(
               Printer(
                 address: scanResult.deviceId,
@@ -933,13 +971,40 @@ class PrinterManager {
                 manufacturerDataList: scanResult.manufacturerDataList,
               ),
             );
+          },
+          onError: (Object error) {
+            if (_isNativeBleScanCurrent(generation)) {
+              log('BLE scan error: $error');
+            }
+          },
+        );
+        _bleSubscription = subscription;
+        try {
+          await UniversalBle.startScan(
+            platformConfig: PlatformConfig(
+              android: AndroidOptions(
+                requestLocationPermission: androidUsesFineLocation,
+              ),
+            ),
+          );
+        } catch (_) {
+          // A failed old start never cancels the replacement's subscription.
+          if (identical(_bleSubscription, subscription)) {
+            _bleSubscription = null;
+            await subscription.cancel();
           }
-        },
-        onError: (Object error) {
-          log('BLE scan error: $error');
-        },
-      );
+          rethrow;
+        }
+        if (_isNativeBleScanCurrent(generation)) {
+          log('Started BLE scan');
+          _startBleStateSync(generation);
+          sortDevices();
+        }
+      });
     } catch (e) {
+      if (!_isNativeBleScanCurrent(generation)) {
+        return;
+      }
       log('Failed to start BLE scan: $e');
       rethrow;
     }
@@ -1006,19 +1071,28 @@ class PrinterManager {
     }
   }
 
-  Future<void> _syncBleDevicesAndConnectionState({bool prune = false}) async {
-    if (_isBleStateSyncInProgress) {
+  Future<void> _syncBleDevicesAndConnectionState(
+    int generation, {
+    bool prune = false,
+  }) async {
+    if (!_isNativeBleScanCurrent(generation) ||
+        _nativeBleSyncInProgress == generation) {
       return;
     }
-    _isBleStateSyncInProgress = true;
+    _nativeBleSyncInProgress = generation;
     try {
-      await _syncSystemBleDevices();
-      await _syncKnownBleConnectionStates();
-      if (prune) {
+      await _syncSystemBleDevices(generation);
+      if (!_isNativeBleScanCurrent(generation)) {
+        return;
+      }
+      await _syncKnownBleConnectionStates(nativeGeneration: generation);
+      if (prune && _isNativeBleScanCurrent(generation)) {
         _pruneUnseenBlePrinters();
       }
     } finally {
-      _isBleStateSyncInProgress = false;
+      if (_nativeBleSyncInProgress == generation) {
+        _nativeBleSyncInProgress = null;
+      }
     }
   }
 
@@ -1055,17 +1129,23 @@ class PrinterManager {
     sortDevices();
   }
 
-  Future<void> _syncSystemBleDevices() async {
+  Future<void> _syncSystemBleDevices(int generation) async {
     try {
       final systemDevices = await UniversalBle.getSystemDevices();
       for (final device in systemDevices) {
+        if (!_isNativeBleScanCurrent(generation)) {
+          return;
+        }
         final deviceId = device.deviceId;
         if (deviceId.isEmpty) {
           continue;
         }
-        _bleMissedSyncs.remove(deviceId);
         final deviceName = _normalizeDeviceName(device.name);
         final isConnected = await _isBleDeviceConnected(deviceId);
+        if (!_isNativeBleScanCurrent(generation)) {
+          return;
+        }
+        _bleMissedSyncs.remove(deviceId);
         _updateOrAddPrinter(
           Printer(
             address: deviceId,
@@ -1080,7 +1160,7 @@ class PrinterManager {
     }
   }
 
-  Future<void> _syncKnownBleConnectionStates() async {
+  Future<void> _syncKnownBleConnectionStates({int? nativeGeneration}) async {
     final bleDevices = _devices
         .where(
           (device) =>
@@ -1090,17 +1170,25 @@ class PrinterManager {
         .toList(growable: false);
 
     for (final device in bleDevices) {
+      if (nativeGeneration != null &&
+          !_isNativeBleScanCurrent(nativeGeneration)) {
+        return;
+      }
       final isConnected = await _isBleDeviceConnected(device.address!);
+      if (nativeGeneration != null &&
+          !_isNativeBleScanCurrent(nativeGeneration)) {
+        return;
+      }
       if (device.isConnected != isConnected) {
         _updateOrAddPrinter(device.copyWith(isConnected: isConnected));
       }
     }
   }
 
-  void _startBleStateSync() {
+  void _startBleStateSync(int generation) {
     _bleStateSyncTimer?.cancel();
     _bleStateSyncTimer = Timer.periodic(_bleStateSyncInterval, (_) {
-      unawaited(_syncBleDevicesAndConnectionState(prune: true));
+      unawaited(_syncBleDevicesAndConnectionState(generation, prune: true));
     });
   }
 
