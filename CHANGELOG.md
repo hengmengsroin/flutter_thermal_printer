@@ -1,3 +1,14 @@
+## 3.1.0-rc.1 (Git-only release candidate)
+
+- Browser BLE: explicit user-initiated known-profile selection, sanitized GATT diagnostics, and optional origin-local remembered working profiles after operator-confirmed physical success. Revalidate exact writable target on every connection; never infer a printer protocol from UUID alone.
+- Browser USB: authorized standard USB Printer Class bulk OUT device selection; validate configuration/interface/endpoint and check all transfer bytes. No raw TCP, Classic Bluetooth, or browser driver replacement.
+- Widget print preparation: immutable raster bytes, dot dimensions and capture/encode measurements; optional calibrated printhead width. Existing raster defaults and native transport semantics are preserved.
+- Browser BLE: explicit acknowledged-write transfer options for measured per-device tuning, conservative defaults retained; failure or uncertain acknowledgment quarantines the connection without auto-resend. Print Lab reports separate transfer timing and physical confirmation.
+- Native BLE scan lifecycle: generation fencing, one listener per active scan, stale completion protection. Windows RAW spooler resource/queue identity and native network socket cleanup improvements.
+- New Print Lab: raw command fixtures across ESC/POS, TSPL, CPCL and ZPL, exact bytes/hex, explicit one-job admission, transport versus physical outcome distinction.
+- Verification on unchanged runtime tree: 352 tests passed (4 existing skips), strict analyzer clean, actual JS/Wasm example release build. Founder reported physical browser BLE and USB tests, not independently observed. Per-printer calibration and unsupported browser/firmware limitations remain; see [RC notes](docs/RC-3.1.0-rc.1.md).
+- RC is Git-only; no main/alpha merge or pub.dev publication.
+
 ## 3.0.0
 
 **Breaking changes**

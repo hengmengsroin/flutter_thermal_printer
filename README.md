@@ -30,11 +30,25 @@ Each supported native row supports scanning (except raw network, see below),
   the [XPrinter driver](https://www.xprintertech.com/drivers-2.html)). The
   plugin sends raw ESC/POS bytes through the spooler.
 
-## Install
+## Install this fork's release candidate (Git only)
 
-```sh
-flutter pub add flutter_thermal_printer
+This is the 3.1.0-rc.1 pre-release from the maintained fork. It retains
+the original package/import name and upstream license. It is **not** a new
+pub.dev package release. Do not use `flutter pub add flutter_thermal_printer`
+to install this fork: that resolves the separately published upstream package.
+
+```yaml
+dependencies:
+  flutter_thermal_printer:
+    git:
+      url: https://github.com/hengmengsroin/flutter_thermal_printer.git
+      ref: rc/3.1.0-rc.1
 ```
+
+For reproducible merchant-app testing replace the branch ref with the exact
+40-character RC commit SHA from GitHub and commit your app's updated lockfile.
+Run `flutter pub get` without upgrading unrelated dependencies. See
+[RC acceptance and limitations](docs/RC-3.1.0-rc.1.md).
 
 Requires Flutter 3.38 or later.
 

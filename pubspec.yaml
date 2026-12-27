@@ -1,9 +1,11 @@
 name: flutter_thermal_printer
 description: "Plugin for Flutter to print on thermal printers via ESC/POS commands."
-version: 3.0.0
+version: 3.1.0-rc.1
+# Git-only fork candidate; do not publish over the upstream package.
+publish_to: none
 homepage: "https://sunilflutter.in/"
-repository: "https://github.com/SunilDevX/flutter_thermal_printer"
-issue_tracker: "https://github.com/SunilDevX/flutter_thermal_printer/issues"
+repository: "https://github.com/hengmengsroin/flutter_thermal_printer"
+issue_tracker: "https://github.com/hengmengsroin/flutter_thermal_printer/issues"
 topics:
   - thermal-printer
   - printer
