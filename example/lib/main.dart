@@ -82,8 +82,9 @@ class _MyAppState extends State<MyApp> {
             : 'Selected ${printer.name}. Tap the list entry to connect.',
       );
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() => _webStatus = 'Bluetooth selection failed: $e');
+      }
     } finally {
       if (mounted) setState(() => _webChoosing = false);
     }
