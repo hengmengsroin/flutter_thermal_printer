@@ -1,0 +1,9 @@
+# Browser Bluetooth automatic printer selection
+
+Use `FlutterThermalPrinter.instance.requestWebBluetoothPrinterAuto()` directly in a click handler on a secure origin (HTTPS or localhost). The operating system/browser presents a chooser; no silent background scan or automatic print is permitted. Select the actual thermal printer, then call `connect(printer)`. A true result means a unique recognized writable GATT transport was found; it does not establish paper size, print language, or physical print success. Select a compatible command language before explicitly printing.
+
+The chooser grants only these observed thermal printer transport pairs: 18F0/2AF1, FF00/FF02, and E7810A71-73AE-499D-8C15-FAA9AEF0C3F2/BEF8D6C9-9C21-4C9E-B632-BD58C1009F9F. Evidence: [bitbank2 Thermal_Printer source](https://github.com/bitbank2/Thermal_Printer/blob/master/src/Thermal_Printer.cpp) and [KevinGong2013 Printer source and device table](https://github.com/KevinGong2013/Printer). These are observed module transport pairs, not vendor guarantees or proof of protocol. Other devices can use the same UUIDs; never select an unrelated device. No payload probes, command language inference, or arbitrary writable characteristic fallback. If zero or multiple exact writable matches are found, connection fails and no data is sent. Use Advanced manual `requestWebBluetoothPrinter(serviceUuid: ..., writeCharacteristicUuid: ...)` only with the printer documentation.
+
+Chrome/Edge support depends on the operating system, permissions and hardware; Web Bluetooth supports BLE, not Bluetooth Classic SPP. The list remembers selected devices within the application session; no system enumeration is attempted by the underlying browser plugin. After a page reload reselect the device. USB permissions and native scanning remain unchanged.
+
+A failed send may have reached the printer; reconnect explicitly and inspect the physical printout before submitting another job. No automatic resend.

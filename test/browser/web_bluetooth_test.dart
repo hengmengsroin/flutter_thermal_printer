@@ -19,6 +19,10 @@ class _BrowserBle extends FakeBlePlatform {
   ScanFilter? chooserFilter;
   Completer<BleDevice>? pendingSelection;
   bool ambiguous = false;
+  bool secondKnownPair = false;
+  bool missingKnownPair = false;
+  bool readOnly = false;
+  bool discoveryDenied = false;
   bool withoutResponse = false;
   bool failWrite = false;
   Completer<void>? firstWriteStarted;
@@ -62,13 +66,18 @@ class _BrowserBle extends FakeBlePlatform {
     DiscoverServicesPlatformConfig? platformConfig,
   }) async {
     discoverServicesCalls++;
+    if (discoveryDenied) {
+      throw StateError('Permission denied');
+    }
     BleCharacteristic characteristic(String uuid, String service) =>
         BleCharacteristic.withMetaData(
           deviceId: deviceId,
           serviceId: service,
           uuid: uuid,
           properties: [
-            if (withoutResponse)
+            if (readOnly)
+              CharacteristicProperty.read
+            else if (withoutResponse)
               CharacteristicProperty.writeWithoutResponse
             else
               CharacteristicProperty.write,
@@ -81,16 +90,24 @@ class _BrowserBle extends FakeBlePlatform {
         characteristic('00002a19-0000-1000-8000-00805f9b34fb', unrelated),
       ]),
       BleService(FakeBlePlatform.serviceId, [
-        characteristic(
-          FakeBlePlatform.characteristicId,
-          FakeBlePlatform.serviceId,
-        ),
+        if (!missingKnownPair)
+          characteristic(
+            FakeBlePlatform.characteristicId,
+            FakeBlePlatform.serviceId,
+          ),
         if (ambiguous)
           characteristic(
             '0000ff03-0000-1000-8000-00805f9b34fb',
             FakeBlePlatform.serviceId,
           ),
       ]),
+      if (secondKnownPair)
+        BleService('000018f0-0000-1000-8000-00805f9b34fb', [
+          characteristic(
+            '00002af1-0000-1000-8000-00805f9b34fb',
+            '000018f0-0000-1000-8000-00805f9b34fb',
+          ),
+        ]),
     ];
   }
 
@@ -135,6 +152,53 @@ void main() {
         serviceUuid: 'ff00',
         writeCharacteristicUuid: characteristic,
       ))!;
+
+  test('automatic chooser grants known transports and never writes', () async {
+    final pending = thermal.requestWebBluetoothPrinterAuto();
+    expect(ble.chooserCalls, 1);
+    final printer = (await pending)!;
+    expect(ble.chooserConfig!.web!.optionalServices, [
+      '000018f0-0000-1000-8000-00805f9b34fb',
+      FakeBlePlatform.serviceId,
+      'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+    ]);
+    expect(ble.chooserFilter, isNull);
+    expect(await thermal.printData(printer, [5]), isFalse);
+    expect(await thermal.connect(printer), isTrue);
+    expect(ble.writes, isEmpty);
+    expect(await thermal.printData(printer, [5]), isTrue);
+    expect(ble.writes, [[5]]);
+    await thermal.getPrinters();
+    expect(ble.chooserCalls, 1);
+    expect(ble.systemCalls, 0);
+    await thermal.disconnect(printer);
+  });
+
+  for (final problem in ['ambiguous', 'missing', 'read-only', 'permission']) {
+    test('auto rejects $problem without writing', () async {
+      switch (problem) {
+        case 'ambiguous': ble.secondKnownPair = true;
+        case 'missing': ble.missingKnownPair = true;
+        case 'read-only': ble.readOnly = true;
+        case 'permission': ble.discoveryDenied = true;
+      }
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      expect(await thermal.connect(printer), isFalse);
+      expect(await thermal.printData(printer, [6]), isFalse);
+      expect(ble.writes, isEmpty);
+    });
+  }
+
+  test('auto chooser cancellation never connects or prints', () async {
+    final selection = Completer<BleDevice>();
+    ble.pendingSelection = selection;
+    final pending = thermal.requestWebBluetoothPrinterAuto();
+    final assertion = expectLater(pending, throwsStateError);
+    selection.completeError(StateError('User cancelled'));
+    await assertion;
+    expect(ble.writes, isEmpty);
+    expect(ble.discoverServicesCalls, 0);
+  });
 
   test('refresh never prompts or invokes unavailable native scan', () async {
     await thermal.getPrinters();

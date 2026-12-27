@@ -85,11 +85,25 @@ class PrinterManager {
 
   // Browser device IDs are opaque, case-sensitive tokens. A chooser grants
   // access only to the requested GATT service, for this browser session.
-  final Map<String, ({String service, String? characteristic})>
+  final Map<String, ({String? service, String? characteristic})>
   _webBleSelections = {};
   final Map<String, int> _webBleConnectionGenerations = {};
   final Set<String> _webBleUncertain = {};
   final Set<String> _webBleRecovering = {};
+  // Observed printer-module transport pairs. These do not identify a
+  // printer's command language; the caller still chooses the print payload.
+  static const _webBlePrinterPairs = <String, String>{
+    '18f0': '2af1',
+    'ff00': 'ff02',
+    'e7810a71-73ae-499d-8c15-faa9aef0c3f2':
+        'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f',
+  };
+  final Set<String> _webBleAutoConnecting = {};
+  bool _isAutoWebBle(String? address) =>
+      kIsWeb &&
+      _webBleSelections.containsKey(address) &&
+      _webBleSelections[address]!.service == null;
+
   bool _webBleChooserPending = false;
   int _webBleChooserGeneration = 0;
   int _webUsbChooserGeneration = 0;
@@ -137,6 +151,21 @@ class PrinterManager {
   Future<Printer?> requestWebBluetoothPrinter({
     required String serviceUuid,
     String? writeCharacteristicUuid,
+  }) => _requestWebBluetoothPrinter(
+    service: BleUuidParser.string(serviceUuid),
+    characteristic: writeCharacteristicUuid == null
+        ? null
+        : BleUuidParser.string(writeCharacteristicUuid),
+  );
+
+  /// Opens the browser picker with a limited set of known printer transports.
+  /// No bytes are sent. Connection validates the granted GATT target.
+  Future<Printer?> requestWebBluetoothPrinterAuto() =>
+      _requestWebBluetoothPrinter(service: null, characteristic: null);
+
+  Future<Printer?> _requestWebBluetoothPrinter({
+    required String? service,
+    required String? characteristic,
   }) async {
     if (!kIsWeb) {
       throw UnsupportedError('Web Bluetooth requires a browser');
@@ -144,10 +173,6 @@ class PrinterManager {
     if (_webBleChooserPending) {
       throw StateError('A browser printer chooser is already open');
     }
-    final service = BleUuidParser.string(serviceUuid);
-    final characteristic = writeCharacteristicUuid == null
-        ? null
-        : BleUuidParser.string(writeCharacteristicUuid);
     _webBleChooserPending = true;
     final generation = ++_webBleChooserGeneration;
     try {
@@ -157,7 +182,11 @@ class PrinterManager {
         // the exact service without filtering advertisements.
 
         platformConfig: PickerPlatformConfig(
-          web: WebOptions(optionalServices: [service]),
+          web: WebOptions(
+            optionalServices: service == null
+                ? _webBlePrinterPairs.keys.map(BleUuidParser.string).toList()
+                : [service],
+          ),
         ),
       );
       if (generation != _webBleChooserGeneration) {
@@ -170,6 +199,9 @@ class PrinterManager {
       final connected = await _isBleDeviceConnected(address);
       if (generation != _webBleChooserGeneration) {
         return null;
+      }
+      if (_webBleAutoConnecting.contains(address)) {
+        throw StateError('Wait for this printer connection to finish');
       }
       final previous = _webBleSelections[address];
       if (connected &&
@@ -184,12 +216,18 @@ class PrinterManager {
         service: service,
         characteristic: characteristic,
       );
-      _bleWriteTargets.remove(address);
+      if (service != null ||
+          !connected ||
+          previous != _webBleSelections[address]) {
+        _bleWriteTargets.remove(address);
+      }
       final printer = Printer(
         address: address,
         name: _normalizeDeviceName(device.name) ?? 'Bluetooth printer',
         connectionType: ConnectionType.BLE,
-        isConnected: connected,
+        isConnected:
+            connected &&
+            (service != null || _bleWriteTargets.containsKey(address)),
         services: device.services,
         serviceData: device.serviceData,
         manufacturerDataList: device.manufacturerDataList,
@@ -326,6 +364,30 @@ class PrinterManager {
     @Deprecated('Use connectionTimeout instead.')
     Duration? connectionStabilizationDelay,
   }) async {
+    if (!_isAutoWebBle(device.address)) {
+      return _connect(
+        device,
+        connectionTimeout: connectionTimeout ?? connectionStabilizationDelay,
+      );
+    }
+    final address = device.address!;
+    if (!_webBleAutoConnecting.add(address)) {
+      return false;
+    }
+    try {
+      return await _connect(
+        device,
+        connectionTimeout: connectionTimeout ?? connectionStabilizationDelay,
+      );
+    } finally {
+      _webBleAutoConnecting.remove(address);
+    }
+  }
+
+  Future<bool> _connect(
+    Printer device, {
+    Duration? connectionTimeout,
+  }) async {
     if (_isWebUsb(device)) {
       final connected = await WebUsbPrinterTransport.instance.connect(device);
       _updateWebUsbState(
@@ -348,7 +410,7 @@ class PrinterManager {
     } else if (device.connectionType == ConnectionType.NETWORK) {
       final result = await _networkClient(
         device,
-      )?.connect(timeout: connectionTimeout ?? connectionStabilizationDelay);
+      )?.connect(timeout: connectionTimeout);
       return result == NetworkPrintResult.success;
     } else if (device.connectionType == ConnectionType.BLE) {
       try {
@@ -379,8 +441,19 @@ class PrinterManager {
           }
         }
 
+        final autoGeneration = _isAutoWebBle(address)
+            ? _webBleConnectionGenerations[address] ?? 0
+            : null;
         final isConnected = await _isBleDeviceConnected(address);
+        if (autoGeneration != null &&
+            autoGeneration != (_webBleConnectionGenerations[address] ?? 0)) {
+          return false;
+        }
         if (isConnected) {
+          if (_isAutoWebBle(address) &&
+              !await _validateAutoWebBleConnection(device)) {
+            return false;
+          }
           _updateBleConnectionState(address, true, fallbackName: device.name);
           log('Device ${device.name} is already connected');
           return true;
@@ -390,17 +463,42 @@ class PrinterManager {
         _bleWriteTargets.remove(address);
         // Completes once connected; throws on failure or timeout.
         await device.connect(
-          timeout:
-              connectionTimeout ??
-              connectionStabilizationDelay ??
-              bleConfig.connectionTimeout,
+          timeout: connectionTimeout ?? bleConfig.connectionTimeout,
         );
+        if (autoGeneration != null &&
+            autoGeneration != (_webBleConnectionGenerations[address] ?? 0)) {
+          return false;
+        }
+        if (_isAutoWebBle(address) &&
+            !await _validateAutoWebBleConnection(device)) {
+          return false;
+        }
         _updateBleConnectionState(address, true, fallbackName: device.name);
         return true;
       } catch (e) {
         log('Failed to connect to BLE device: $e');
         return false;
       }
+    }
+    return false;
+  }
+
+  Future<bool> _validateAutoWebBleConnection(Printer device) async {
+    final address = device.address!;
+    final generation = _webBleConnectionGenerations[address] ?? 0;
+    try {
+      final target = await _bleWriteTarget(device);
+      if (target != null &&
+          await _isBleDeviceConnected(address) &&
+          generation == (_webBleConnectionGenerations[address] ?? 0)) {
+        return true;
+      }
+    } catch (error) {
+      log('Could not validate browser printer GATT transport: $error');
+    }
+    // Do not tear down a newer connection after a stale discovery result.
+    if (generation == (_webBleConnectionGenerations[address] ?? 0)) {
+      await disconnect(device);
     }
     return false;
   }
@@ -427,7 +525,9 @@ class PrinterManager {
         if (device.address == null) {
           return false;
         }
-        return await _isBleDeviceConnected(device.address!);
+        return (!_isAutoWebBle(device.address) ||
+                _bleWriteTargets.containsKey(device.address)) &&
+            await _isBleDeviceConnected(device.address!);
       } catch (e) {
         log('Failed to check connection status: $e');
         return false;
@@ -517,6 +617,8 @@ class PrinterManager {
         (!_isSupportedWebPrinter(printer) ||
             _findBlePrinter(printer.address!)?.isConnected != true ||
             _webBleUncertain.contains(printer.address) ||
+            (_isAutoWebBle(printer.address) &&
+                !_bleWriteTargets.containsKey(printer.address)) ||
             bytes.isEmpty)) {
       return false;
     }
@@ -704,13 +806,21 @@ class PrinterManager {
       }
       final candidates = <BleCharacteristic>[
         for (final service in services)
-          if (BleUuidParser.compareStrings(service.uuid, selection.service))
+          if (selection.service == null ||
+              BleUuidParser.compareStrings(service.uuid, selection.service!))
             for (final characteristic in service.characteristics)
-              if ((selection.characteristic == null ||
-                      BleUuidParser.compareStrings(
-                        characteristic.uuid,
-                        selection.characteristic!,
-                      )) &&
+              if ((selection.service == null
+                      ? _webBlePrinterPairs.entries.any(
+                          (pair) => BleUuidParser.compareStrings(
+                            service.uuid, BleUuidParser.string(pair.key),
+                          ) && BleUuidParser.compareStrings(
+                            characteristic.uuid, BleUuidParser.string(pair.value),
+                          ),
+                        )
+                      : selection.characteristic == null ||
+                          BleUuidParser.compareStrings(
+                            characteristic.uuid, selection.characteristic!,
+                          )) &&
                   (characteristic.properties.contains(
                         CharacteristicProperty.write,
                       ) ||
@@ -1203,7 +1313,9 @@ class PrinterManager {
           !_isNativeBleScanCurrent(nativeGeneration)) {
         return;
       }
-      final isConnected = await _isBleDeviceConnected(device.address!);
+      final isConnected = (!_isAutoWebBle(device.address) ||
+              _bleWriteTargets.containsKey(device.address)) &&
+          await _isBleDeviceConnected(device.address!);
       if (nativeGeneration != null &&
           !_isNativeBleScanCurrent(nativeGeneration)) {
         return;
@@ -1256,7 +1368,11 @@ class PrinterManager {
     bool isConnected, {
     String? fallbackName,
   }) {
-    if (kIsWeb && isConnected && _webBleUncertain.contains(deviceId)) {
+    if (kIsWeb &&
+        isConnected &&
+        (_webBleUncertain.contains(deviceId) ||
+            (_isAutoWebBle(deviceId) &&
+                !_bleWriteTargets.containsKey(deviceId)))) {
       return;
     }
     if (!isConnected) {

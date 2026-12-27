@@ -126,6 +126,13 @@ class FlutterThermalPrinter {
     writeCharacteristicUuid: writeCharacteristicUuid,
   );
 
+  /// Opens the browser's Bluetooth chooser for known printer GATT transports.
+  /// Call directly from a user click. Choose an actual printer and its
+  /// command language; matching UUIDs do not prove firmware compatibility.
+  /// Connect validates the unique writable transport, and never prints.
+  Future<Printer?> requestWebBluetoothPrinterAuto() =>
+      PrinterManager.instance.requestWebBluetoothPrinterAuto();
+
   /// Get available printers. On Web this lists selected BLE and authorized USB printers.
   /// NETWORK includes installed macOS and Windows
   /// print queues; it does not scan the LAN for uninstalled printers or imply
