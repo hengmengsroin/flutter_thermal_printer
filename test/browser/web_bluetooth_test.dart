@@ -69,7 +69,9 @@ class _BrowserBle extends FakeBlePlatform {
     bool autoConnect = false,
     ConnectionPlatformConfig? platformConfig,
   }) async {
-    if (rejectConnection) throw StateError('private-browser-device-id');
+    if (rejectConnection) {
+      throw StateError('private-browser-device-id');
+    }
     await super.connect(
       deviceId,
       connectionTimeout: connectionTimeout,
@@ -268,55 +270,157 @@ void main() {
     },
   );
 
-  test('explicit diagnostic distinguishes link failure without exposing ID', () async {
-    ble.rejectConnection = true;
-    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
-    final report = await thermal.connectWebBluetoothPrinter(printer);
-    expect(report.stage, WebBluetoothConnectionStage.gattConnectionFailed);
-    expect(report.observedServices, isEmpty);
-    expect(report.message, isNot(contains('private-browser-device-id')));
-    expect(ble.discoverServicesCalls, 0);
-    expect(ble.writes, isEmpty);
-  });
+  test(
+    'explicit diagnostic distinguishes link failure without exposing ID',
+    () async {
+      ble.rejectConnection = true;
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      final report = await thermal.connectWebBluetoothPrinter(printer);
+      expect(report.stage, WebBluetoothConnectionStage.gattConnectionFailed);
+      expect(report.observedServices, isEmpty);
+      expect(report.message, isNot(contains('private-browser-device-id')));
+      expect(ble.discoverServicesCalls, 0);
+      expect(ble.writes, isEmpty);
+    },
+  );
 
-  test('diagnostic identifies GATT property ambiguity with UUIDs only', () async {
-    ble.secondKnownPair = true;
-    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
-    final report = await thermal.connectWebBluetoothPrinter(printer);
-    expect(report.stage, WebBluetoothConnectionStage.ambiguousWritableTarget);
-    expect(report.observedServices, contains(FakeBlePlatform.serviceId));
-    expect(report.observedWritableTargets, contains(
-      '${FakeBlePlatform.serviceId} / ${FakeBlePlatform.characteristicId}',
-    ));
-    expect(report.requestedServices, hasLength(3));
-    expect(report.observedWritableTargets.join(' '), isNot(contains(ble.id)));
-    expect(ble.writes, isEmpty);
-  });
+  test(
+    'diagnostic identifies GATT property ambiguity with UUIDs only',
+    () async {
+      ble.secondKnownPair = true;
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      final report = await thermal.connectWebBluetoothPrinter(printer);
+      expect(report.stage, WebBluetoothConnectionStage.ambiguousWritableTarget);
+      expect(report.observedServices, contains(FakeBlePlatform.serviceId));
+      expect(
+        report.observedWritableTargets,
+        contains(
+          '${FakeBlePlatform.serviceId} / ${FakeBlePlatform.characteristicId}',
+        ),
+      );
+      expect(report.requestedServices, hasLength(3));
+      expect(report.observedWritableTargets.join(' '), isNot(contains(ble.id)));
+      expect(ble.writes, isEmpty);
+    },
+  );
 
-  test('diagnostic distinguishes missing pair and service permission failure', () async {
-    ble.missingKnownPair = true;
-    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
-    final missing = await thermal.connectWebBluetoothPrinter(printer);
-    expect(missing.stage, WebBluetoothConnectionStage.noWritableTarget);
-    expect(missing.observedServices, contains(FakeBlePlatform.serviceId));
-    ble.discoveryDenied = true;
-    final denied = await thermal.connectWebBluetoothPrinter(printer);
-    expect(denied.stage, WebBluetoothConnectionStage.gattDiscoveryFailed);
-    expect(denied.observedServices, isEmpty);
-    expect(ble.writes, isEmpty);
-  });
+  test(
+    'diagnostic distinguishes missing pair and service permission failure',
+    () async {
+      ble.missingKnownPair = true;
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      final missing = await thermal.connectWebBluetoothPrinter(printer);
+      expect(missing.stage, WebBluetoothConnectionStage.noWritableTarget);
+      expect(missing.observedServices, contains(FakeBlePlatform.serviceId));
+      ble.discoveryDenied = true;
+      final denied = await thermal.connectWebBluetoothPrinter(printer);
+      expect(denied.stage, WebBluetoothConnectionStage.gattDiscoveryFailed);
+      expect(denied.observedServices, isEmpty);
+      expect(ble.writes, isEmpty);
+    },
+  );
 
-  test('explicit manual diagnostic validates documented target without writing', () async {
-    ble.ambiguous = true;
-    final printer = await select(characteristic: 'ff02');
-    final report = await thermal.connectWebBluetoothPrinter(printer);
-    expect(report.ready, isTrue);
-    expect(report.observedWritableTargets, contains(
-      '${FakeBlePlatform.serviceId} / ${FakeBlePlatform.characteristicId}',
-    ));
-    expect(ble.writes, isEmpty);
-    await thermal.disconnect(printer);
-  });
+  test(
+    'explicit manual diagnostic validates documented target without writing',
+    () async {
+      ble.ambiguous = true;
+      final printer = await select(characteristic: 'ff02');
+      final report = await thermal.connectWebBluetoothPrinter(printer);
+      expect(report.ready, isTrue);
+      expect(
+        report.observedWritableTargets,
+        contains(
+          '${FakeBlePlatform.serviceId} / ${FakeBlePlatform.characteristicId}',
+        ),
+      );
+      expect(ble.writes, isEmpty);
+      await thermal.disconnect(printer);
+    },
+  );
+
+  test(
+    'repeated diagnostic preserves observations for current cached target',
+    () async {
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      final first = await thermal.connectWebBluetoothPrinter(printer);
+      expect(first.ready, isTrue);
+      expect(first.observedServices, isNotEmpty);
+      expect(first.observedWritableTargets, isNotEmpty);
+      final second = await thermal.connectWebBluetoothPrinter(printer);
+      expect(second.ready, isTrue);
+      expect(second.observedServices, first.observedServices);
+      expect(second.observedWritableTargets, first.observedWritableTargets);
+      expect(ble.writes, isEmpty);
+      await thermal.disconnect(printer);
+    },
+  );
+
+  test(
+    'XP-P326B two observed pairs require explicit profile choice and no re-prompt',
+    () async {
+      ble
+        ..profileService = 'e7810a71-73ae-499d-8c15-faa9aef0c3f2'
+        ..profileCharacteristic = 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f'
+        ..secondKnownPair = true;
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      final ambiguous = await thermal.connectWebBluetoothPrinter(printer);
+      expect(
+        ambiguous.stage,
+        WebBluetoothConnectionStage.ambiguousWritableTarget,
+      );
+      expect(ambiguous.matchedTargets, hasLength(2));
+      expect(
+        ambiguous.matchedTargets.map((p) => p.serviceUuid),
+        containsAll([
+          ble.profileService,
+          '000018f0-0000-1000-8000-00805f9b34fb',
+        ]),
+      );
+      expect(ble.writes, isEmpty);
+      final rejected = await thermal.selectWebBluetoothPrinterProfile(
+        printer,
+        const WebBluetoothGattTarget(
+          '0000ff00-0000-1000-8000-00805f9b34fb',
+          '0000ff02-0000-1000-8000-00805f9b34fb',
+        ),
+      );
+      expect(rejected.stage, WebBluetoothConnectionStage.profileNotAvailable);
+      final chosen = ambiguous.matchedTargets.singleWhere(
+        (p) => p.serviceUuid == ble.profileService,
+      );
+      final ready = await thermal.selectWebBluetoothPrinterProfile(
+        printer,
+        chosen,
+      );
+      expect(ready.ready, isTrue);
+      expect(ready.matchedTargets.single.serviceUuid, chosen.serviceUuid);
+      expect(ble.chooserCalls, 1);
+      expect(ble.writes, isEmpty);
+      expect(await thermal.printData(printer, [42]), isTrue);
+      expect(ble.writes, [
+        [42],
+      ]);
+      await thermal.disconnect(printer);
+    },
+  );
+
+  test(
+    'fresh picker selection invalidates previously observed profile choice',
+    () async {
+      ble.secondKnownPair = true;
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      final ambiguous = await thermal.connectWebBluetoothPrinter(printer);
+      final oldPair = ambiguous.matchedTargets.first;
+      final refreshed = (await thermal.requestWebBluetoothPrinterAuto())!;
+      final rejected = await thermal.selectWebBluetoothPrinterProfile(
+        refreshed,
+        oldPair,
+      );
+      expect(rejected.stage, WebBluetoothConnectionStage.profileNotAvailable);
+      expect(ble.writes, isEmpty);
+      expect(ble.chooserCalls, 2);
+    },
+  );
 
   test('refresh never prompts or invokes unavailable native scan', () async {
     await thermal.getPrinters();

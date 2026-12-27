@@ -18,6 +18,7 @@ export 'package:flutter_thermal_printer/network/network_printer.dart';
 export 'package:flutter_thermal_printer/utils/ble_config.dart';
 export 'package:flutter_thermal_printer/utils/printer.dart';
 export 'package:universal_ble/universal_ble.dart';
+
 export 'web/web_bluetooth_diagnostic.dart';
 
 /// Main class for thermal printer operations across all platforms
@@ -143,6 +144,18 @@ class FlutterThermalPrinter {
     Duration? connectionTimeout,
   }) => PrinterManager.instance.connectWebBluetoothPrinter(
     printer,
+    connectionTimeout: connectionTimeout,
+  );
+
+  /// Selects an exact previously observed ambiguous GATT pair, using existing
+  /// browser permission. Connects and validates without sending print bytes.
+  Future<WebBluetoothConnectionDiagnostic> selectWebBluetoothPrinterProfile(
+    Printer printer,
+    WebBluetoothGattTarget target, {
+    Duration? connectionTimeout,
+  }) => PrinterManager.instance.selectWebBluetoothPrinterProfile(
+    printer,
+    target,
     connectionTimeout: connectionTimeout,
   );
 

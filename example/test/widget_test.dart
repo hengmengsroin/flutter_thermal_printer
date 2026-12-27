@@ -11,10 +11,10 @@ class FakeTransport implements LabTransport {
     this.webBleStage = WebBluetoothConnectionStage.ready,
     ConnectionType type = ConnectionType.USB,
   }) : printer = Printer(
-    address: 'synthetic',
-    name: 'Demo printer',
-    connectionType: type,
-  );
+         address: 'synthetic',
+         name: 'Demo printer',
+         connectionType: type,
+       );
   final bool accepted;
   final WebBluetoothConnectionStage webBleStage;
   final Printer printer;
@@ -22,6 +22,8 @@ class FakeTransport implements LabTransport {
   int connections = 0;
   int sends = 0;
   int widgetSends = 0;
+  int profileSelections = 0;
+  WebBluetoothGattTarget? selectedProfile;
   int discoveries = 0;
   LabJob? sent;
   @override
@@ -53,12 +55,37 @@ class FakeTransport implements LabTransport {
   }
 
   @override
-  Future<WebBluetoothConnectionDiagnostic> connectWebBluetooth(Printer printer) async {
+  Future<WebBluetoothConnectionDiagnostic> connectWebBluetooth(
+    Printer printer,
+  ) async {
     connections++;
     return WebBluetoothConnectionDiagnostic(
       webBleStage,
       requestedServices: ['0000ff00-0000-1000-8000-00805f9b34fb'],
+      matchedTargets:
+          webBleStage == WebBluetoothConnectionStage.ambiguousWritableTarget
+          ? const [
+              WebBluetoothGattTarget(
+                '000018f0-0000-1000-8000-00805f9b34fb',
+                '00002af1-0000-1000-8000-00805f9b34fb',
+              ),
+              WebBluetoothGattTarget(
+                'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+                'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f',
+              ),
+            ]
+          : const [],
     );
+  }
+
+  @override
+  Future<WebBluetoothConnectionDiagnostic> selectWebBluetoothProfile(
+    Printer printer,
+    WebBluetoothGattTarget target,
+  ) async {
+    profileSelections++;
+    selectedProfile = target;
+    return WebBluetoothConnectionDiagnostic(WebBluetoothConnectionStage.ready);
   }
 
   @override
@@ -167,31 +194,74 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('failed BLE target shows actionable diagnostics and cannot print', (tester) async {
-    await tester.runAsync(CapabilityProfile.load);
-    final fake = FakeTransport(
-      type: ConnectionType.BLE,
-      webBleStage: WebBluetoothConnectionStage.noWritableTarget,
-    );
-    await tester.binding.setSurfaceSize(const Size(390, 844));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(MyApp(transport: fake, web: true));
-    await tester.pumpAndSettle();
-    await tap(tester, 'Scan Bluetooth');
-    await tap(tester, 'Connect');
-    expect(find.textContaining('no supported writable printer target'), findsOneWidget);
-    expect(find.text('Bluetooth GATT diagnostics'), findsOneWidget);
-    expect(find.text('None observed'), findsNWidgets(2));
-    expect(fake.sends, 0);
-    final button = tester.widget<FilledButton>(
-      find.ancestor(
-        of: find.text('Send prepared bytes'),
-        matching: find.byWidgetPredicate((widget) => widget is FilledButton),
-      ),
-    );
-    expect(button.onPressed, isNull);
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'failed BLE target shows actionable diagnostics and cannot print',
+    (tester) async {
+      await tester.runAsync(CapabilityProfile.load);
+      final fake = FakeTransport(
+        type: ConnectionType.BLE,
+        webBleStage: WebBluetoothConnectionStage.noWritableTarget,
+      );
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(MyApp(transport: fake, web: true));
+      await tester.pumpAndSettle();
+      await tap(tester, 'Scan Bluetooth');
+      await tap(tester, 'Connect');
+      expect(
+        find.textContaining('no supported writable printer target'),
+        findsOneWidget,
+      );
+      expect(find.text('Last Bluetooth GATT diagnostics'), findsOneWidget);
+      expect(find.text('None observed'), findsNWidgets(2));
+      expect(fake.sends, 0);
+      final button = tester.widget<FilledButton>(
+        find.ancestor(
+          of: find.text('Send prepared bytes'),
+          matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+        ),
+      );
+      expect(button.onPressed, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'ambiguous BLE profile requires explicit choice and confirmation',
+    (tester) async {
+      await tester.runAsync(CapabilityProfile.load);
+      final fake = FakeTransport(
+        type: ConnectionType.BLE,
+        webBleStage: WebBluetoothConnectionStage.ambiguousWritableTarget,
+      );
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(MyApp(transport: fake, web: true));
+      await tester.pumpAndSettle();
+      await tap(tester, 'Scan Bluetooth');
+      await tap(tester, 'Connect');
+      expect(find.text('Choose Bluetooth print profile'), findsOneWidget);
+      expect(fake.profileSelections, 0);
+      await tap(tester, '000018f0 / 00002af1');
+      expect(find.text('Use this Bluetooth print profile?'), findsOneWidget);
+      await tap(tester, 'Cancel');
+      expect(fake.profileSelections, 0);
+      await tap(tester, '000018f0 / 00002af1');
+      await tap(tester, 'Use profile');
+      expect(fake.profileSelections, 1);
+      expect(
+        fake.selectedProfile!.serviceUuid,
+        '000018f0-0000-1000-8000-00805f9b34fb',
+      );
+      expect(fake.choices, 1);
+      expect(fake.sends, 0);
+      expect(
+        find.textContaining('Writable Bluetooth transport validated'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('native shows TCP and scan choices without starting discovery', (
     tester,

@@ -17,8 +17,8 @@ import 'network/network_print_result.dart';
 import 'network/network_printer.dart';
 import 'utils/ble_config.dart';
 import 'utils/printer.dart';
-import 'web/web_usb_printer.dart';
 import 'web/web_bluetooth_diagnostic.dart';
+import 'web/web_usb_printer.dart';
 
 /// Universal printer manager for all platforms
 /// Handles BLE and USB printer discovery and operations using universal_ble for all platforms
@@ -107,11 +107,12 @@ class PrinterManager {
 
   List<String> _requestedWebBleServices(String address) {
     final selection = _webBleSelections[address];
-    if (selection == null) return [];
+    if (selection == null) {
+      return [];
+    }
     final service = selection.service;
-    return service == null
-        ? _webBlePrinterPairs.keys.map(BleUuidParser.string).toList()
-        : [service];
+    final requested = service == null ? _webBlePrinterPairs.keys : [service];
+    return requested.map(_diagnosticUuid).whereType<String>().toList();
   }
 
   void _recordWebBleDiagnostic(
@@ -119,12 +120,14 @@ class PrinterManager {
     WebBluetoothConnectionStage stage, {
     Iterable<String> observedServices = const [],
     Iterable<String> writableTargets = const [],
+    Iterable<WebBluetoothGattTarget> matchedTargets = const [],
   }) {
     _webBleDiagnostics[address] = WebBluetoothConnectionDiagnostic(
       stage,
       requestedServices: _requestedWebBleServices(address),
       observedServices: observedServices,
       observedWritableTargets: writableTargets,
+      matchedTargets: matchedTargets,
     );
   }
 
@@ -137,10 +140,13 @@ class PrinterManager {
     } catch (_) {
       return null;
     }
-    return RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(normalized)
-      ? normalized.toLowerCase()
-      : null;
+    return RegExp(
+          r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+        ).hasMatch(normalized)
+        ? normalized.toLowerCase()
+        : null;
   }
+
   bool _isAutoWebBle(String? address) =>
       kIsWeb &&
       _webBleSelections.containsKey(address) &&
@@ -254,6 +260,7 @@ class PrinterManager {
           'Disconnect this printer before changing its GATT target',
         );
       }
+      _webBleDiagnostics.remove(address);
       _webBleSelections[address] = (
         service: service,
         characteristic: characteristic,
@@ -389,6 +396,7 @@ class PrinterManager {
       // Keep browser-selected identities; stop observers until next use.
       await _stopBleStateSync();
       _bleWriteTargets.clear();
+      _webBleDiagnostics.clear();
       for (final address in _webBleSelections.keys) {
         _webBleConnectionGenerations[address] =
             (_webBleConnectionGenerations[address] ?? 0) + 1;
@@ -408,7 +416,7 @@ class PrinterManager {
     @Deprecated('Use connectionTimeout instead.')
     Duration? connectionStabilizationDelay,
   }) async {
-    if (!_isAutoWebBle(device.address)) {
+    if (!kIsWeb || !_isSupportedWebPrinter(device)) {
       return _connect(
         device,
         connectionTimeout: connectionTimeout ?? connectionStabilizationDelay,
@@ -447,17 +455,133 @@ class PrinterManager {
       );
     }
     try {
-      _recordWebBleDiagnostic(address, WebBluetoothConnectionStage.gattConnectionFailed);
+      final previous = _webBleDiagnostics[address];
+      final priorTarget = _bleWriteTargets[address];
+      _recordWebBleDiagnostic(
+        address,
+        WebBluetoothConnectionStage.gattConnectionFailed,
+      );
       final success = await _connect(
         device,
         connectionTimeout: connectionTimeout,
         validateWebTarget: true,
       );
-      final diagnostic = _webBleDiagnostics[address]!;
+      final diagnostic =
+          _webBleDiagnostics[address] ??
+          WebBluetoothConnectionDiagnostic(
+            WebBluetoothConnectionStage.connectionChanged,
+          );
+      if (!_webBleDiagnostics.containsKey(address)) {
+        return diagnostic;
+      }
       if (!success && diagnostic.ready) {
-        _recordWebBleDiagnostic(address, WebBluetoothConnectionStage.connectionChanged);
+        _recordWebBleDiagnostic(
+          address,
+          WebBluetoothConnectionStage.connectionChanged,
+        );
+      } else if (success &&
+          diagnostic.ready &&
+          diagnostic.observedServices.isEmpty &&
+          previous != null &&
+          previous.ready &&
+          priorTarget != null &&
+          identical(
+            priorTarget.characteristic,
+            _bleWriteTargets[address]?.characteristic,
+          )) {
+        // An already-validated target can be reused within the same session.
+        // Retain its observed UUIDs, never observations from a new target.
+        _recordWebBleDiagnostic(
+          address,
+          WebBluetoothConnectionStage.ready,
+          observedServices: previous.observedServices,
+          writableTargets: previous.observedWritableTargets,
+          matchedTargets: previous.matchedTargets,
+        );
       }
       return _webBleDiagnostics[address]!;
+    } finally {
+      _webBleAutoConnecting.remove(address);
+    }
+  }
+
+  /// Reuses the current browser permission to choose one previously observed
+  /// ambiguous supported pair. No picker, probes, or printer writes occur.
+  Future<WebBluetoothConnectionDiagnostic> selectWebBluetoothPrinterProfile(
+    Printer device,
+    WebBluetoothGattTarget target, {
+    Duration? connectionTimeout,
+  }) async {
+    if (!kIsWeb || !_isSupportedWebPrinter(device)) {
+      return WebBluetoothConnectionDiagnostic(
+        WebBluetoothConnectionStage.notSelected,
+      );
+    }
+    final address = device.address!;
+    if (!_webBleAutoConnecting.add(address)) {
+      return WebBluetoothConnectionDiagnostic(WebBluetoothConnectionStage.busy);
+    }
+    try {
+      final diagnostic = _webBleDiagnostics[address];
+      final previous = _webBleSelections[address];
+      if (previous?.service != null ||
+          diagnostic?.stage !=
+              WebBluetoothConnectionStage.ambiguousWritableTarget ||
+          !diagnostic!.matchedTargets.any(
+            (pair) =>
+                pair.serviceUuid == target.serviceUuid &&
+                pair.characteristicUuid == target.characteristicUuid,
+          )) {
+        return WebBluetoothConnectionDiagnostic(
+          WebBluetoothConnectionStage.profileNotAvailable,
+        );
+      }
+      final generation = _webBleConnectionGenerations[address] ?? 0;
+      // An ambiguous validation closes its connection. Do not retarget an
+      // active or uncertain GATT link, or a newer connection/chooser result.
+      final state = await UniversalBle.getConnectionState(address);
+      if (state != BleConnectionState.disconnected ||
+          generation != (_webBleConnectionGenerations[address] ?? 0) ||
+          previous != _webBleSelections[address] ||
+          !identical(diagnostic, _webBleDiagnostics[address])) {
+        return WebBluetoothConnectionDiagnostic(
+          WebBluetoothConnectionStage.connectionChanged,
+        );
+      }
+      _webBleConnectionGenerations[address] = generation + 1;
+      _bleWriteTargets.remove(address);
+      _webBleSelections[address] = (
+        service: target.serviceUuid,
+        characteristic: target.characteristicUuid,
+      );
+      _recordWebBleDiagnostic(
+        address,
+        WebBluetoothConnectionStage.gattConnectionFailed,
+      );
+      final success = await _connect(
+        device,
+        connectionTimeout: connectionTimeout,
+        validateWebTarget: true,
+      );
+      final report =
+          _webBleDiagnostics[address] ??
+          WebBluetoothConnectionDiagnostic(
+            WebBluetoothConnectionStage.connectionChanged,
+          );
+      if (!_webBleDiagnostics.containsKey(address)) {
+        return report;
+      }
+      if (!success && report.ready) {
+        _recordWebBleDiagnostic(
+          address,
+          WebBluetoothConnectionStage.connectionChanged,
+        );
+      }
+      return _webBleDiagnostics[address]!;
+    } catch (_) {
+      return WebBluetoothConnectionDiagnostic(
+        WebBluetoothConnectionStage.gattConnectionFailed,
+      );
     } finally {
       _webBleAutoConnecting.remove(address);
     }
@@ -488,8 +612,9 @@ class PrinterManager {
         return FlutterThermalPrinterPlatform.instance.connect(device);
       }
     } else if (device.connectionType == ConnectionType.NETWORK) {
-      final result = await _networkClient(device)
-          ?.connect(timeout: connectionTimeout);
+      final result = await _networkClient(
+        device,
+      )?.connect(timeout: connectionTimeout);
       return result == NetworkPrintResult.success;
     } else if (device.connectionType == ConnectionType.BLE) {
       try {
@@ -527,12 +652,14 @@ class PrinterManager {
         final isConnected = await _isBleDeviceConnected(address);
         if (autoGeneration != null &&
             autoGeneration != (_webBleConnectionGenerations[address] ?? 0)) {
-          _recordWebBleDiagnostic(address, WebBluetoothConnectionStage.connectionChanged);
+          _recordWebBleDiagnostic(
+            address,
+            WebBluetoothConnectionStage.connectionChanged,
+          );
           return false;
         }
         if (isConnected) {
-          if (needsValidation &&
-              !await _validateWebBleConnection(device)) {
+          if (needsValidation && !await _validateWebBleConnection(device)) {
             return false;
           }
           _updateBleConnectionState(address, true, fallbackName: device.name);
@@ -548,11 +675,13 @@ class PrinterManager {
         );
         if (autoGeneration != null &&
             autoGeneration != (_webBleConnectionGenerations[address] ?? 0)) {
-          _recordWebBleDiagnostic(address, WebBluetoothConnectionStage.connectionChanged);
+          _recordWebBleDiagnostic(
+            address,
+            WebBluetoothConnectionStage.connectionChanged,
+          );
           return false;
         }
-        if (needsValidation &&
-            !await _validateWebBleConnection(device)) {
+        if (needsValidation && !await _validateWebBleConnection(device)) {
           return false;
         }
         _updateBleConnectionState(address, true, fallbackName: device.name);
@@ -579,18 +708,28 @@ class PrinterManager {
           WebBluetoothConnectionStage.ready,
           observedServices: previous?.observedServices ?? const [],
           writableTargets: previous?.observedWritableTargets ?? const [],
+          matchedTargets: previous?.matchedTargets ?? const [],
         );
         return true;
       }
       if (target != null ||
           generation != (_webBleConnectionGenerations[address] ?? 0)) {
-        _recordWebBleDiagnostic(address, WebBluetoothConnectionStage.connectionChanged);
+        _recordWebBleDiagnostic(
+          address,
+          WebBluetoothConnectionStage.connectionChanged,
+        );
       }
     } catch (_) {
       if (generation == (_webBleConnectionGenerations[address] ?? 0)) {
-        _recordWebBleDiagnostic(address, WebBluetoothConnectionStage.gattDiscoveryFailed);
+        _recordWebBleDiagnostic(
+          address,
+          WebBluetoothConnectionStage.gattDiscoveryFailed,
+        );
       } else {
-        _recordWebBleDiagnostic(address, WebBluetoothConnectionStage.connectionChanged);
+        _recordWebBleDiagnostic(
+          address,
+          WebBluetoothConnectionStage.connectionChanged,
+        );
       }
     }
     // Do not tear down a newer connection after a stale discovery result.
@@ -938,16 +1077,28 @@ class PrinterManager {
       ];
       final observedServices = <String>[];
       final writableTargets = <String>[];
+      final matchedTargets = <WebBluetoothGattTarget>[];
       for (final service in services) {
         final serviceUuid = _diagnosticUuid(service.uuid);
-        if (serviceUuid == null) continue;
+        if (serviceUuid == null) {
+          continue;
+        }
         observedServices.add(serviceUuid);
         for (final characteristic in service.characteristics) {
           final uuid = _diagnosticUuid(characteristic.uuid);
-          if (uuid == null) continue;
-          if (characteristic.properties.contains(CharacteristicProperty.write) ||
-              characteristic.properties.contains(CharacteristicProperty.writeWithoutResponse)) {
+          if (uuid == null) {
+            continue;
+          }
+          if (characteristic.properties.contains(
+                CharacteristicProperty.write,
+              ) ||
+              characteristic.properties.contains(
+                CharacteristicProperty.writeWithoutResponse,
+              )) {
             writableTargets.add('$serviceUuid / $uuid');
+            if (candidates.contains(characteristic)) {
+              matchedTargets.add(WebBluetoothGattTarget(serviceUuid, uuid));
+            }
           }
         }
       }
@@ -957,10 +1108,11 @@ class PrinterManager {
         candidates.isEmpty
             ? WebBluetoothConnectionStage.noWritableTarget
             : candidates.length > 1
-                ? WebBluetoothConnectionStage.ambiguousWritableTarget
-                : WebBluetoothConnectionStage.ready,
+            ? WebBluetoothConnectionStage.ambiguousWritableTarget
+            : WebBluetoothConnectionStage.ready,
         observedServices: observedServices,
         writableTargets: writableTargets,
+        matchedTargets: matchedTargets,
       );
       if (candidates.length != 1) {
         return null;
@@ -1122,8 +1274,9 @@ class PrinterManager {
     if (generation != _queueScanGeneration) {
       return;
     }
-    _usbSubscription = Stream<void>.periodic(refreshDuration)
-        .listen((_) => unawaited(guardedRefresh()));
+    _usbSubscription = Stream<void>.periodic(
+      refreshDuration,
+    ).listen((_) => unawaited(guardedRefresh()));
   }
 
   /// The native macOS API enumerates installed queues of every transport.

@@ -21,6 +21,10 @@ abstract class LabTransport {
   Future<void> stop();
   Future<bool> connect(Printer printer);
   Future<WebBluetoothConnectionDiagnostic> connectWebBluetooth(Printer printer);
+  Future<WebBluetoothConnectionDiagnostic> selectWebBluetoothProfile(
+    Printer printer,
+    WebBluetoothGattTarget target,
+  );
   Future<void> disconnect(Printer printer);
   Future<bool> send(Printer printer, LabJob job);
   Future<bool> sendWidget(
@@ -56,8 +60,16 @@ class PluginLabTransport implements LabTransport {
   @override
   Future<bool> connect(Printer printer) => _thermal.connect(printer);
   @override
-  Future<WebBluetoothConnectionDiagnostic> connectWebBluetooth(Printer printer) =>
+  Future<WebBluetoothConnectionDiagnostic> connectWebBluetooth(
+    Printer printer,
+  ) =>
       _thermal.connectWebBluetoothPrinter(printer);
+  @override
+  Future<WebBluetoothConnectionDiagnostic> selectWebBluetoothProfile(
+    Printer printer,
+    WebBluetoothGattTarget target,
+  ) =>
+      _thermal.selectWebBluetoothPrinterProfile(printer, target);
   @override
   Future<void> disconnect(Printer printer) => _thermal.disconnect(printer);
   @override
@@ -126,6 +138,7 @@ class _PrintLabState extends State<PrintLab> {
   bool _ready = false;
   bool _approved = false;
   bool _busy = false;
+  bool _profileDialogOpen = false;
   bool _preparing = false;
   int _prepareVersion = 0;
   String _status = 'Select a printer. No job is sent automatically.';
@@ -293,21 +306,70 @@ class _PrintLabState extends State<PrintLab> {
         final selected = _selected;
         if (selected == null) return;
         final watch = Stopwatch()..start();
-        final webBle = widget.web && selected.connectionType == ConnectionType.BLE;
-        final diagnostic = webBle
-            ? await transport.connectWebBluetooth(selected)
-            : null;
+        final webBle =
+            widget.web && selected.connectionType == ConnectionType.BLE;
+        final diagnostic =
+            webBle ? await transport.connectWebBluetooth(selected) : null;
         final ready = diagnostic?.ready ?? await transport.connect(selected);
         if (!mounted) return;
         setState(() {
           _ready = ready;
           _approved = false;
           _bluetoothDiagnostic = diagnostic;
-          _status = diagnostic?.message ?? (ready
-              ? 'Connection ready (${watch.elapsedMilliseconds} ms).'
-              : 'Connection failed. Check the printer and try again.');
+          _status = diagnostic?.message ??
+              (ready
+                  ? 'Connection ready (${watch.elapsedMilliseconds} ms).'
+                  : 'Connection failed. Check the printer and try again.');
         });
       });
+
+  Future<void> _chooseBluetoothProfile(WebBluetoothGattTarget target) async {
+    final selected = _selected;
+    if (_busy || _profileDialogOpen || selected == null || !widget.web) {
+      return;
+    }
+    _profileDialogOpen = true;
+    bool? confirmed;
+    try {
+      // Confirmation is not a connection operation. Avoid a loading indicator
+      // or any GATT action until the operator deliberately approves the pair.
+      confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Use this Bluetooth print profile?'),
+          content: Text(
+              'Service: ${target.serviceUuid}\nWrite: ${target.characteristicUuid}\nThis validates the connection only. No print bytes are sent.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel')),
+            FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Use profile')),
+          ],
+        ),
+      );
+    } finally {
+      _profileDialogOpen = false;
+    }
+    if (!mounted ||
+        confirmed != true ||
+        _selected == null ||
+        _key(_selected!) != _key(selected)) {
+      return;
+    }
+    await _perform(() async {
+      final diagnostic =
+          await transport.selectWebBluetoothProfile(selected, target);
+      if (!mounted) return;
+      setState(() {
+        _ready = diagnostic.ready;
+        _approved = false;
+        _status = diagnostic.message;
+        _bluetoothDiagnostic = diagnostic;
+      });
+    });
+  }
 
   Future<void> _disconnect() => _perform(() async {
         final selected = _selected;
@@ -556,20 +618,45 @@ class _PrintLabState extends State<PrintLab> {
       if (_bluetoothDiagnostic case final diagnostic?)
         ExpansionTile(
           initiallyExpanded: !diagnostic.ready,
-          title: const Text('Bluetooth GATT diagnostics'),
+          title: const Text('Last Bluetooth GATT diagnostics'),
           subtitle: const Text('UUIDs only; no print bytes or device ID'),
           children: [
-            const Text('Requested services'),
+            if (diagnostic.stage ==
+                WebBluetoothConnectionStage.ambiguousWritableTarget) ...[
+              const Text('Choose Bluetooth print profile'),
+              const Text(
+                'Select the physical printer’s intended GATT transport. No profile is selected automatically.',
+              ),
+              for (final target in diagnostic.matchedTargets)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: OutlinedButton(
+                    onPressed: _busy
+                        ? null
+                        : () => unawaited(_chooseBluetoothProfile(target)),
+                    child: Text(target.label),
+                  ),
+                ),
+            ],
+            const Text('Requested / configured service scope'),
             SelectableText(diagnostic.requestedServices.join('\n')),
             const Text('Observed permitted services'),
-            SelectableText(diagnostic.observedServices.isEmpty
-                ? 'None observed'
-                : diagnostic.observedServices.join('\n')),
-            const Text('Observable writable targets (service / characteristic)'),
-            SelectableText(diagnostic.observedWritableTargets.isEmpty
-                ? 'None observed'
-                : diagnostic.observedWritableTargets.join('\n')),
-            const Text('The browser cannot enumerate ungranted services. Use a native BLE inspector or vendor documentation for unknown UUIDs.'),
+            SelectableText(
+              diagnostic.observedServices.isEmpty
+                  ? 'None observed'
+                  : diagnostic.observedServices.join('\n'),
+            ),
+            const Text(
+              'Observable writable targets (service / characteristic)',
+            ),
+            SelectableText(
+              diagnostic.observedWritableTargets.isEmpty
+                  ? 'None observed'
+                  : diagnostic.observedWritableTargets.join('\n'),
+            ),
+            const Text(
+              'The browser cannot enumerate ungranted services. Inspect UUIDs with chrome://bluetooth-internals, a native BLE inspector, or vendor documentation; do not write from the inspector.',
+            ),
           ],
         ),
     ]);

@@ -7,8 +7,20 @@ enum WebBluetoothConnectionStage {
   gattDiscoveryFailed,
   noWritableTarget,
   ambiguousWritableTarget,
+  profileNotAvailable,
   connectionChanged,
   ready,
+}
+
+/// A normalized service/characteristic pair observed as a supported writable
+/// transport. This identifies GATT routing, not a printer command language.
+class WebBluetoothGattTarget {
+  const WebBluetoothGattTarget(this.serviceUuid, this.characteristicUuid);
+  final String serviceUuid;
+  final String characteristicUuid;
+
+  String get label =>
+      '${serviceUuid.split('-').first} / ${characteristicUuid.split('-').first}';
 }
 
 /// Sanitized result: only UUIDs visible within the browser's permission scope.
@@ -19,14 +31,17 @@ class WebBluetoothConnectionDiagnostic {
     Iterable<String> requestedServices = const [],
     Iterable<String> observedServices = const [],
     Iterable<String> observedWritableTargets = const [],
+    Iterable<WebBluetoothGattTarget> matchedTargets = const [],
   }) : requestedServices = List.unmodifiable(requestedServices),
        observedServices = List.unmodifiable(observedServices),
-       observedWritableTargets = List.unmodifiable(observedWritableTargets);
+       observedWritableTargets = List.unmodifiable(observedWritableTargets),
+       matchedTargets = List.unmodifiable(matchedTargets);
 
   final WebBluetoothConnectionStage stage;
   final List<String> requestedServices;
   final List<String> observedServices;
   final List<String> observedWritableTargets;
+  final List<WebBluetoothGattTarget> matchedTargets;
 
   bool get ready => stage == WebBluetoothConnectionStage.ready;
 
@@ -42,7 +57,9 @@ class WebBluetoothConnectionDiagnostic {
     WebBluetoothConnectionStage.noWritableTarget =>
       'Bluetooth linked, but no supported writable printer target was found in permitted GATT services. Use Advanced with verified service and write UUIDs.',
     WebBluetoothConnectionStage.ambiguousWritableTarget =>
-      'Multiple supported writable targets are visible. Use Advanced with the exact documented service and write UUIDs.',
+      'Multiple supported writable targets are visible. Choose the intended print profile, or use Advanced UUIDs.',
+    WebBluetoothConnectionStage.profileNotAvailable =>
+      'This profile is no longer available in the current selection. Choose the printer again or use Advanced UUIDs.',
     WebBluetoothConnectionStage.connectionChanged =>
       'Bluetooth disconnected or changed while validating. Connect again.',
     WebBluetoothConnectionStage.ready =>
