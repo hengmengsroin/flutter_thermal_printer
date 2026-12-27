@@ -11,6 +11,8 @@ import 'package:screenshot/screenshot.dart';
 import 'printer_manager.dart';
 import 'utils/ble_config.dart';
 import 'utils/printer.dart';
+import 'utils/prepared_widget_print.dart';
+import 'web/web_ble_transfer_options.dart';
 import 'web/web_bluetooth_diagnostic.dart';
 
 export 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
@@ -18,6 +20,8 @@ export 'package:flutter_thermal_printer/network/network_printer.dart';
 export 'package:flutter_thermal_printer/utils/ble_config.dart';
 export 'package:flutter_thermal_printer/utils/printer.dart';
 export 'package:universal_ble/universal_ble.dart';
+export 'utils/prepared_widget_print.dart';
+export 'web/web_ble_transfer_options.dart';
 
 export 'web/web_bluetooth_diagnostic.dart';
 
@@ -102,11 +106,13 @@ class FlutterThermalPrinter {
     List<int> bytes, {
     bool longData = false,
     int? chunkSize,
+    WebBleTransferOptions? webBleTransferOptions,
   }) async => PrinterManager.instance.printData(
     device,
     bytes,
     longData: longData,
     chunkSize: chunkSize,
+    webBleTransferOptions: webBleTransferOptions,
   );
 
   /// Whether the browser exposes WebUSB in this secure context.
@@ -255,9 +261,56 @@ class FlutterThermalPrinter {
     }
   }
 
+  /// Captures [widget] and prepares the exact ESC/POS raster without changing
+  /// pixels, banding or cutter behavior. No connection or print data is sent.
+  /// The result can be previewed or reused for a separately confirmed job.
+  Future<PreparedWidgetPrint> prepareWidgetPrint(
+    BuildContext context, {
+    required Printer printer,
+    required Widget widget,
+    Duration delay = const Duration(milliseconds: 10),
+    PaperSize paperSize = PaperSize.mm80,
+    CapabilityProfile? profile,
+    bool cutAfterPrinted = true,
+  }) async {
+    final controller = ScreenshotController();
+    final captureWatch = Stopwatch()..start();
+    final image = await controller.captureFromLongWidget(
+      widget,
+      pixelRatio: View.of(context).devicePixelRatio,
+      delay: delay,
+    );
+    captureWatch.stop();
+    final encodeWatch = Stopwatch()..start();
+    final profile0 = profile ?? await CapabilityProfile.load();
+    final ticket = Generator(paperSize, profile0);
+    var imagebytes = img.decodeImage(image);
+    if (imagebytes == null) {
+      throw Exception('Failed to decode image for chunked printing');
+    }
+    imagebytes = _buildImageRasterAvailable(imagebytes);
+    // Keep precisely the same spooler and 30-row band behavior.
+    final raster = !kIsWeb &&
+        (Platform.isMacOS || Platform.isWindows) &&
+        (printer.isSystemPrinter ||
+            printer.connectionType == ConnectionType.USB)
+        ? ticket.imageRaster(imagebytes)
+        : _processImageInChunks(imagebytes, ticket);
+    final bytes = [...raster, if (cutAfterPrinted) ...ticket.cut()];
+    encodeWatch.stop();
+    return PreparedWidgetPrint(
+      bytes: bytes,
+      widthDots: imagebytes.width,
+      heightDots: imagebytes.height,
+      captureDuration: captureWatch.elapsed,
+      encodeDuration: encodeWatch.elapsed,
+    );
+  }
+
   /// Captures [widget] as an image and prints it. Returns whether the image
-  /// (and the cut, if requested) reached the printer. Throws if the widget
-  /// cannot be captured.
+  /// (and cut, if requested) reached the transport, not physical printing.
+  /// The default pacing and bytes are unchanged. Browser BLE tuning is opt-in;
+  /// it requires acknowledged writes and a separately confirmed physical test.
   Future<bool> printWidget(
     BuildContext context, {
     required Printer printer,
@@ -267,23 +320,25 @@ class FlutterThermalPrinter {
     CapabilityProfile? profile,
     bool cutAfterPrinted = true,
     int? chunkSize,
+    WebBleTransferOptions? webBleTransferOptions,
   }) async {
-    final controller = ScreenshotController();
-
     try {
-      final image = await controller.captureFromLongWidget(
-        widget,
-        pixelRatio: View.of(context).devicePixelRatio,
+      final prepared = await prepareWidgetPrint(
+        context,
+        printer: printer,
+        widget: widget,
         delay: delay,
+        paperSize: paperSize,
+        profile: profile,
+        cutAfterPrinted: cutAfterPrinted,
       );
-
-      return await _printChunkedWidget(
-        image,
+      // One immutable job so another print cannot split the image and cut.
+      return await printData(
         printer,
-        paperSize,
-        profile,
-        cutAfterPrinted,
+        prepared.bytes,
+        longData: true,
         chunkSize: chunkSize,
+        webBleTransferOptions: webBleTransferOptions,
       );
     } catch (e) {
       throw Exception('Failed to print widget: $e');
@@ -344,40 +399,4 @@ class FlutterThermalPrinter {
     return number + (8 - (number % 8));
   }
 
-  /// Print widget using chunked approach for better memory management
-  /// Skip chunking for macOS platform
-  Future<bool> _printChunkedWidget(
-    Uint8List image,
-    Printer printer,
-    PaperSize paperSize,
-    CapabilityProfile? profile,
-    bool cutAfterPrinted, {
-    int? chunkSize,
-  }) async {
-    final profile0 = profile ?? await CapabilityProfile.load();
-    final ticket = Generator(paperSize, profile0);
-
-    var imagebytes = img.decodeImage(image);
-    if (imagebytes == null) {
-      throw Exception('Failed to decode image for chunked printing');
-    }
-
-    imagebytes = _buildImageRasterAvailable(imagebytes);
-
-    // Spooler queues take the whole raster as one image command.
-    final raster =
-        !kIsWeb &&
-            (Platform.isMacOS || Platform.isWindows) &&
-            (printer.isSystemPrinter ||
-                printer.connectionType == ConnectionType.USB)
-        ? ticket.imageRaster(imagebytes)
-        : _processImageInChunks(imagebytes, ticket);
-    // One job, so another print cannot land between the image and its cut.
-    return printData(
-      printer,
-      [...raster, if (cutAfterPrinted) ...ticket.cut()],
-      longData: true,
-      chunkSize: chunkSize,
-    );
-  }
 }

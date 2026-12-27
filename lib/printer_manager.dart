@@ -17,6 +17,7 @@ import 'network/network_print_result.dart';
 import 'network/network_printer.dart';
 import 'utils/ble_config.dart';
 import 'utils/printer.dart';
+import 'web/web_ble_transfer_options.dart';
 import 'web/web_bluetooth_diagnostic.dart';
 import 'web/web_usb_printer.dart';
 
@@ -951,6 +952,7 @@ class PrinterManager {
     List<int> bytes, {
     bool longData = false,
     int? chunkSize,
+    WebBleTransferOptions? webBleTransferOptions,
   }) async {
     if (chunkSize != null && chunkSize < 1) {
       throw ArgumentError.value(chunkSize, 'chunkSize', 'must be at least 1');
@@ -980,6 +982,18 @@ class PrinterManager {
         'chunkSize',
         'maximum Web BLE write is 512 bytes',
       );
+    }
+
+    // Explicit browser tuning is bound to this admitted job, never saved or
+    // automatically applied to a printer. USB and native paths ignore it.
+    final tuning = kIsWeb && _isSelectedWebBle(printer)
+        ? webBleTransferOptions
+        : null;
+    if (tuning != null) {
+      tuning.validate();
+      if (chunkSize != null) {
+        throw ArgumentError('Use either chunkSize or webBleTransferOptions, not both');
+      }
     }
     // A queued web job belongs to the connection that admitted it. Never
     // silently send it on a later reconnection.
@@ -1017,6 +1031,7 @@ class PrinterManager {
         data,
         longData: longData,
         chunkSize: chunkSize,
+        webBleTransferOptions: tuning,
         webGeneration: generation,
         webJobToken: webJobToken,
       );
@@ -1041,6 +1056,7 @@ class PrinterManager {
     List<int> bytes, {
     required bool longData,
     int? chunkSize,
+    WebBleTransferOptions? webBleTransferOptions,
     int? webGeneration,
     int? webJobToken,
   }) async {
@@ -1082,7 +1098,17 @@ class PrinterManager {
           log('No write characteristic found');
           return false;
         }
-        final maxChunkSize = chunkSize ?? target.chunkSize;
+        final withResponse = !kIsWeb ||
+            target.characteristic.properties.contains(CharacteristicProperty.write);
+        if (webBleTransferOptions != null && !withResponse) {
+          // A no-response-only characteristic cannot safely use the optional
+          // acknowledged tuning path. Fail before the first write.
+          return false;
+        }
+        final maxChunkSize =
+            webBleTransferOptions?.chunkSize ?? chunkSize ?? target.chunkSize;
+        final interChunkDelay = webBleTransferOptions?.interChunkDelay ??
+            (longData ? const Duration(milliseconds: 10) : Duration.zero);
 
         for (var i = 0; i < bytes.length; i += maxChunkSize) {
           final chunk = bytes.sublist(
@@ -1098,16 +1124,12 @@ class PrinterManager {
           attemptedWrite = true;
           await target.characteristic.write(
             Uint8List.fromList(chunk),
-            withResponse:
-                !kIsWeb ||
-                target.characteristic.properties.contains(
-                  CharacteristicProperty.write,
-                ),
+            withResponse: withResponse,
           );
 
           // Small delay between chunks to avoid overwhelming the device
-          if (longData) {
-            await Future<void>.delayed(const Duration(milliseconds: 10));
+          if (interChunkDelay > Duration.zero) {
+            await Future<void>.delayed(interChunkDelay);
           }
         }
         final accepted =

@@ -5,6 +5,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_thermal_printer/printer_manager.dart';
 import 'package:flutter_thermal_printer/utils/printer.dart';
+import 'package:flutter_thermal_printer/web/web_ble_transfer_options.dart';
 import 'package:universal_ble/universal_ble.dart';
 
 import '../mocks/fake_ble_platform.dart';
@@ -145,6 +146,19 @@ void main() {
       expect(ble.discoverServicesCalls, 1);
       expect(ble.requestMtuCalls, 1);
       expect(ble.writes.map((w) => w.length), [27, 27, 6, 27, 27, 6]);
+    }, skip: Platform.isWindows);
+
+    test('web tuning does not alter native negotiated MTU', () async {
+      ble.mtu = 30;
+      final printer = printerFor(id);
+      await manager.connect(printer);
+      final bytes = List<int>.generate(60, (i) => i);
+      expect(await manager.printData(printer, bytes,
+        webBleTransferOptions: const WebBleTransferOptions(chunkSize: 128,interChunkDelay: Duration.zero),
+      ), isTrue);
+      expect(ble.requestMtuCalls, 1);
+      expect(ble.writes.map((w) => w.length), [27, 27, 6]);
+      expect(ble.writes.expand((part) => part), bytes);
     }, skip: Platform.isWindows);
 
     test('negotiates again after a reconnect', () async {

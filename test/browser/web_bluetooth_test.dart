@@ -635,6 +635,78 @@ void main() {
     );
   });
 
+  test('explicit acknowledged tuning preserves exact bytes and chunk order', () async {
+    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+    expect(await thermal.connect(printer), isTrue);
+    final bytes = List<int>.generate(137, (index) => index % 256);
+    expect(await thermal.printData(
+      printer, bytes,
+      longData: true,
+      webBleTransferOptions: const WebBleTransferOptions(chunkSize: 64, interChunkDelay: Duration.zero),
+    ), isTrue);
+    expect(ble.writes.map((part) => part.length), [64, 64, 9]);
+    expect(ble.writes.expand((part) => part), bytes);
+    expect(ble.modes, everyElement(BleOutputProperty.withResponse));
+    ble.writes.clear();
+    expect(await thermal.printData(printer, bytes, longData: false), isTrue);
+    expect(ble.writes.map((part) => part.length), [20,20,20,20,20,20,17]);
+    await thermal.disconnect(printer);
+  });
+
+  test('explicit tuning rejects no-response-only device before first write', () async {
+    ble.withoutResponse = true;
+    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+    expect(await thermal.connect(printer), isTrue);
+    expect(await thermal.printData(
+      printer, [1,2,3],
+      webBleTransferOptions: const WebBleTransferOptions(chunkSize: 64, interChunkDelay: Duration.zero),
+    ), isFalse);
+    expect(ble.writes, isEmpty);
+    // No uncertain write occurred and ordinary untuned use still works.
+    expect(await thermal.printData(printer, [4]), isTrue);
+    expect(ble.modes, [BleOutputProperty.withoutResponse]);
+  });
+
+  test('invalid tuning and conflicting chunk argument reject before writing', () async {
+    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+    expect(await thermal.connect(printer), isTrue);
+    for (final options in const [
+      WebBleTransferOptions(chunkSize: 0, interChunkDelay: Duration.zero),
+      WebBleTransferOptions(chunkSize: 513, interChunkDelay: Duration.zero),
+      WebBleTransferOptions(chunkSize: 64, interChunkDelay: Duration(milliseconds: -1)),
+      WebBleTransferOptions(chunkSize: 64, interChunkDelay: Duration(milliseconds: 101)),
+    ]) {
+      await expectLater(thermal.printData(printer,[1],webBleTransferOptions: options), throwsArgumentError);
+    }
+    await expectLater(thermal.printData(printer,[1],chunkSize: 20,
+      webBleTransferOptions: const WebBleTransferOptions(chunkSize: 64,interChunkDelay: Duration.zero)), throwsArgumentError);
+    expect(ble.writes, isEmpty);
+  });
+
+  test('uncertain tuned large write quarantines queued job without fallback', () async {
+    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+    expect(await thermal.connect(printer), isTrue);
+    ble
+      ..firstWriteStarted = Completer<void>()
+      ..firstWriteGate = Completer<void>()
+      ..failWrite = true;
+    final first = thermal.printData(printer, List.filled(900, 9),
+      longData: true,
+      webBleTransferOptions: const WebBleTransferOptions(chunkSize: 128,interChunkDelay: Duration.zero));
+    await ble.firstWriteStarted!.future;
+    final queued = thermal.printData(printer, [7]);
+    ble.firstWriteGate!.complete();
+    expect(await first, isFalse);
+    expect(await queued, isFalse);
+    expect(ble.writes.map((part) => part.length), [128]);
+    ble.failWrite = false;
+    expect(await thermal.printData(printer, [8]), isFalse);
+    expect(ble.writes, hasLength(1));
+    expect(await thermal.connect(printer), isTrue);
+    expect(await thermal.printData(printer, [8]), isTrue);
+    expect(ble.writes.last, [8]);
+  });
+
   test('refresh never prompts or invokes unavailable native scan', () async {
     await thermal.getPrinters();
     expect(ble.chooserCalls, 0);
