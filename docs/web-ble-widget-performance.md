@@ -44,3 +44,15 @@ not measured paper quality or a measured transfer improvement. 30-row bands
 and all existing defaults remain untouched. Native ESC/POS text/barcode
 commands may be a much smaller alternative when supported and language/font
 requirements permit; widget printing remains available.
+
+Founder subsequently tested the same 26,931-byte, 720×298-dot sample at
+128 bytes / 0ms: 96ms capture, 89ms encode, 8,991ms transfer accepted.
+Removing pacing was slower in that particular trial; there is no measured
+no-delay speed advantage. Try 128/5 first at the calibrated width and only
+increase chunk size in an explicitly approved physical trial.
+
+Verification: Flutter 3.50.4 / Dart 3.14.4; 263 native VM tests passed
+(4 existing skips), 52 example VM tests, 36 Chrome BLE/USB tests and one
+Chrome storage test; full strict analysis clean. Example Wasm and JS
+fallback release build completed in 73.2 seconds. The offscreen browser
+widget screenshot benchmark did not complete and is not claimed as evidence.
