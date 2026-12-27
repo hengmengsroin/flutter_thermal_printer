@@ -16,12 +16,16 @@ bool runRawPrinterJob({
   required void Function() abort,
   required void Function() close,
 }) {
-  if (!open()) return false;
+  if (!open()) {
+    return false;
+  }
 
   var documentStarted = false;
   var completed = false;
   try {
-    if (!startDocument()) return false;
+    if (!startDocument()) {
+      return false;
+    }
     documentStarted = true;
     if (!startPage() || !write() || !endPage() || !endDocument()) {
       return false;

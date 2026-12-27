@@ -93,7 +93,9 @@ class PrinterManager {
   bool _windowsQueueReady(Printer printer) {
     try {
       final destination = windowsQueueDestination(printer);
-      if (destination == null) return false;
+      if (destination == null) {
+        return false;
+      }
       return PrinterNames(PRINTER_ENUM_LOCAL).all().any(
         (queue) =>
             windowsQueueDestination(queue) == destination &&
@@ -295,7 +297,9 @@ class PrinterManager {
       try {
         if (Platform.isWindows) {
           final destination = windowsQueueDestination(printer);
-          if (destination == null) return false;
+          if (destination == null) {
+            return false;
+          }
           return await printRawWin32(destination, bytes);
         }
         return await FlutterThermalPrinterPlatform.instance.printText(
