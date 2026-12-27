@@ -124,7 +124,9 @@ class FakeTransport implements LabTransport {
   @override
   Future<void> disconnect(Printer printer) async {}
   @override
-  Future<bool> send(Printer printer, LabJob job, {
+  Future<bool> send(
+    Printer printer,
+    LabJob job, {
     WebBleTransferOptions? options,
   }) async {
     sends++;
@@ -140,14 +142,17 @@ class FakeTransport implements LabTransport {
     PaperSize paper,
     bool cut, {
     WebBleTransferOptions? options,
+    int? maxWidthDots,
     required bool Function() canTransfer,
   }) async {
     widgetSends++;
     lastOptions = options;
     final attempted = canTransfer();
     return LabWidgetResult(
-      accepted: accepted && attempted, byteCount: 1234,
-      widthDots: 384, heightDots: 80,
+      accepted: accepted && attempted,
+      byteCount: 1234,
+      widthDots: 384,
+      heightDots: 80,
       captureDuration: const Duration(milliseconds: 12),
       encodeDuration: const Duration(milliseconds: 34),
       transferDuration: const Duration(milliseconds: 56),
@@ -396,8 +401,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('BLE tuning is opt-in and changing it consumes approval',
-      (tester) async {
+  testWidgets('BLE tuning is opt-in and changing it consumes approval', (
+    tester,
+  ) async {
     await tester.runAsync(CapabilityProfile.load);
     final fake = FakeTransport(type: ConnectionType.BLE);
     await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -420,10 +426,12 @@ void main() {
     expect(fake.sends, 0);
     expect(fake.widgetSends, 0);
     expect(tester.widget<CheckboxListTile>(confirmation).value, isFalse);
-    final send = tester.widget<FilledButton>(find.ancestor(
-      of: find.text('Send prepared bytes'),
-      matching: find.byWidgetPredicate((widget) => widget is FilledButton),
-    ));
+    final send = tester.widget<FilledButton>(
+      find.ancestor(
+        of: find.text('Send prepared bytes'),
+        matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+      ),
+    );
     expect(send.onPressed, isNull);
     await tester.ensureVisible(confirmation);
     await tester.tap(confirmation);
@@ -438,32 +446,43 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('widget API shows measured capture, encode and transfer separately',
-      (tester) async {
-    await tester.runAsync(CapabilityProfile.load);
-    final fake = FakeTransport(type: ConnectionType.BLE);
-    await tester.binding.setSurfaceSize(const Size(390, 844));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(MyApp(transport: fake, web: true));
-    await tester.pumpAndSettle();
-    await tap(tester, 'Scan Bluetooth');
-    await tap(tester, 'Connect');
-    final confirmation = find.byType(CheckboxListTile);
-    await tester.ensureVisible(confirmation);
-    await tester.tap(confirmation);
-    await tester.pumpAndSettle();
-    await tap(tester, 'Separate widget API test');
-    expect(fake.widgetSends, 0);
-    await tap(tester, 'Send widget test');
-    expect(fake.widgetSends, 1);
-    expect(fake.sends, 0);
-    expect(fake.lastOptions, isNull);
-    expect(find.textContaining('1234 bytes · 384 × 80 dots'), findsOneWidget);
-    expect(find.textContaining('Capture: 12 ms · Encode: 34 ms · Transfer: 56 ms'), findsOneWidget);
-    expect(find.textContaining('BLE setting: Conservative (default)'), findsOneWidget);
-    expect(find.textContaining('Transfer accepted; inspect the paper'), findsWidgets);
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'widget API shows measured capture, encode and transfer separately',
+    (tester) async {
+      await tester.runAsync(CapabilityProfile.load);
+      final fake = FakeTransport(type: ConnectionType.BLE);
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(MyApp(transport: fake, web: true));
+      await tester.pumpAndSettle();
+      await tap(tester, 'Scan Bluetooth');
+      await tap(tester, 'Connect');
+      final confirmation = find.byType(CheckboxListTile);
+      await tester.ensureVisible(confirmation);
+      await tester.tap(confirmation);
+      await tester.pumpAndSettle();
+      await tap(tester, 'Separate widget API test');
+      expect(fake.widgetSends, 0);
+      await tap(tester, 'Send widget test');
+      expect(fake.widgetSends, 1);
+      expect(fake.sends, 0);
+      expect(fake.lastOptions, isNull);
+      expect(find.textContaining('1234 bytes · 384 × 80 dots'), findsOneWidget);
+      expect(
+        find.textContaining('Capture: 12 ms · Encode: 34 ms · Transfer: 56 ms'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('BLE setting: Conservative (default)'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Transfer accepted; inspect the paper'),
+        findsWidgets,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('native shows TCP and scan choices without starting discovery', (
     tester,

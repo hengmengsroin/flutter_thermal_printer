@@ -16,7 +16,9 @@ enum LabBleTuning {
   conservative('Conservative (default)', null, null),
   noDelay20('Trial: 20 bytes, no delay', 20, 0),
   chunk64('Trial: 64 bytes, 5 ms delay', 64, 5),
-  chunk128('Trial: 128 bytes, 5 ms delay', 128, 5);
+  chunk128('Trial: 128 bytes, 5 ms delay', 128, 5),
+  chunk128NoDelay('Trial: 128 bytes, no delay', 128, 0),
+  chunk256('Trial: 256 bytes, 5 ms delay', 256, 5);
 
   const LabBleTuning(this.label, this.chunkSize, this.delayMs);
   final String label;
@@ -28,7 +30,8 @@ enum LabBleTuning {
     final delay = delayMs;
     if (size == null || delay == null) return null;
     return WebBleTransferOptions(
-      chunkSize: size, interChunkDelay: Duration(milliseconds: delay),
+      chunkSize: size,
+      interChunkDelay: Duration(milliseconds: delay),
     );
   }
 }
@@ -54,8 +57,6 @@ class LabWidgetResult {
   final bool transferAttempted;
 }
 
-
-
 void main() => runApp(const MyApp());
 
 /// Small boundary so the example can be exercised without hardware.
@@ -77,7 +78,9 @@ abstract class LabTransport {
   ProfileSaveResult rememberBluetoothProfile(Printer printer);
   bool forgetBluetoothProfile(Printer printer);
   Future<void> disconnect(Printer printer);
-  Future<bool> send(Printer printer, LabJob job, {
+  Future<bool> send(
+    Printer printer,
+    LabJob job, {
     WebBleTransferOptions? options,
   });
   Future<LabWidgetResult> sendWidget(
@@ -86,6 +89,7 @@ abstract class LabTransport {
     PaperSize paper,
     bool cut, {
     WebBleTransferOptions? options,
+    int? maxWidthDots,
     required bool Function() canTransfer,
   });
 }
@@ -157,11 +161,16 @@ class PluginLabTransport implements LabTransport {
   @override
   Future<void> disconnect(Printer printer) => _thermal.disconnect(printer);
   @override
-  Future<bool> send(Printer printer, LabJob job, {
+  Future<bool> send(
+    Printer printer,
+    LabJob job, {
     WebBleTransferOptions? options,
-  }) =>
-      _thermal.printData(printer, job.bytes, longData: job.longData,
-        webBleTransferOptions: options);
+  }) => _thermal.printData(
+    printer,
+    job.bytes,
+    longData: job.longData,
+    webBleTransferOptions: options,
+  );
   @override
   Future<LabWidgetResult> sendWidget(
     BuildContext context,
@@ -169,6 +178,7 @@ class PluginLabTransport implements LabTransport {
     PaperSize paper,
     bool cut, {
     WebBleTransferOptions? options,
+    int? maxWidthDots,
     required bool Function() canTransfer,
   }) async {
     final prepared = await _thermal.prepareWidgetPrint(
@@ -177,6 +187,7 @@ class PluginLabTransport implements LabTransport {
       widget: const WidgetReceipt(),
       paperSize: paper,
       cutAfterPrinted: cut,
+      maxWidthDots: maxWidthDots,
     );
     // The very bytes counted below are the only bytes sent. No recapture,
     // fallback, or resend. Do not transmit after the screen is disposed.
@@ -185,8 +196,12 @@ class PluginLabTransport implements LabTransport {
     final transferAttempted = context.mounted && canTransfer();
     if (transferAttempted) {
       try {
-        accepted = await _thermal.printData(printer, prepared.bytes,
-            longData: true, webBleTransferOptions: options);
+        accepted = await _thermal.printData(
+          printer,
+          prepared.bytes,
+          longData: true,
+          webBleTransferOptions: options,
+        );
       } catch (_) {
         // Preserve timing and byte count even on an uncertain transfer.
       }
@@ -250,6 +265,7 @@ class _PrintLabState extends State<PrintLab> {
   LabJob? _job;
   LabBleTuning _bleTuning = LabBleTuning.conservative;
   bool _cut = false;
+  int _widgetWidth = 0;
   bool _ready = false;
   bool _approved = false;
   bool _busy = false;
@@ -534,9 +550,9 @@ class _PrintLabState extends State<PrintLab> {
         (widgetApi && job.protocol != LabProtocol.escPos)) {
       return;
     }
-    final tuning = _selectedIsWebBle
-        ? _bleTuning : LabBleTuning.conservative;
+    final tuning = _selectedIsWebBle ? _bleTuning : LabBleTuning.conservative;
     final options = tuning.options;
+    final maxWidthDots = _widgetWidth == 0 ? null : _widgetWidth;
     final paper = _paper;
     final cut = _cut;
     await _perform(() async {
@@ -552,10 +568,19 @@ class _PrintLabState extends State<PrintLab> {
       LabWidgetResult? widgetResult;
       try {
         if (widgetApi) {
-          widgetResult = await transport.sendWidget(context, printer, paper, cut,
-              options: options,
-              canTransfer: () => mounted && _ready && _selected != null &&
-                  _key(_selected!) == _key(printer));
+          widgetResult = await transport.sendWidget(
+            context,
+            printer,
+            paper,
+            cut,
+            options: options,
+            maxWidthDots: maxWidthDots,
+            canTransfer: () =>
+                mounted &&
+                _ready &&
+                _selected != null &&
+                _key(_selected!) == _key(printer),
+          );
           accepted = widgetResult.accepted;
         } else {
           accepted = await transport.send(printer, job, options: options);
@@ -567,19 +592,20 @@ class _PrintLabState extends State<PrintLab> {
       final outcome = accepted
           ? 'Transfer accepted; inspect the paper to confirm printing.'
           : widgetResult?.transferAttempted == false
-              ? 'Connection changed during preparation; no transfer was attempted. Reconnect before sending.'
-              : 'Transfer incomplete or uncertain. Inspect the paper before reconnecting. No automatic retry.';
+          ? 'Connection changed during preparation; no transfer was attempted. Reconnect before sending.'
+          : 'Transfer incomplete or uncertain. Inspect the paper before reconnecting. No automatic retry.';
       final report = widgetResult;
       final timing = report != null
           ? 'Widget API · ${report.byteCount} bytes · ${report.widthDots} × ${report.heightDots} dots\n'
-            'Capture: ${report.captureDuration.inMilliseconds} ms · '
-            'Encode: ${report.encodeDuration.inMilliseconds} ms · '
-            'Transfer: ${report.transferDuration.inMilliseconds} ms'
+                'Capture: ${report.captureDuration.inMilliseconds} ms · '
+                'Encode: ${report.encodeDuration.inMilliseconds} ms · '
+                'Transfer: ${report.transferDuration.inMilliseconds} ms'
           : widgetApi
-              ? 'Widget API · preparation did not complete · ${watch.elapsedMilliseconds} ms'
-              : '${job.protocol.label} · ${job.bytes.length} bytes · Transfer: ${watch.elapsedMilliseconds} ms';
+          ? 'Widget API · preparation did not complete · ${watch.elapsedMilliseconds} ms'
+          : '${job.protocol.label} · ${job.bytes.length} bytes · Transfer: ${watch.elapsedMilliseconds} ms';
       setState(() {
-        _lastResult = '$timing\n${widget.web && printer.connectionType == ConnectionType.BLE ? 'BLE setting: ${tuning.label}\n' : ''}$outcome';
+        _lastResult =
+            '$timing\n${widget.web && printer.connectionType == ConnectionType.BLE ? 'BLE setting: ${tuning.label}\n' : ''}$outcome';
         _status = outcome;
         if (!accepted) {
           _ready = false;
@@ -953,6 +979,41 @@ class _PrintLabState extends State<PrintLab> {
               },
       ),
       if (_protocol == LabProtocol.escPos) ...[
+        DropdownButtonFormField<int>(
+          isExpanded: true,
+          initialValue: _widgetWidth,
+          decoration: const InputDecoration(
+            labelText: 'Widget raster maximum printhead width',
+          ),
+          items: const [
+            DropdownMenuItem(
+              value: 0,
+              child: Text('Original raster (default)'),
+            ),
+            DropdownMenuItem(
+              value: 384,
+              child: Text('384 dots (48 mm at 8 dots/mm)'),
+            ),
+            DropdownMenuItem(
+              value: 576,
+              child: Text('576 dots (72 mm at 8 dots/mm)'),
+            ),
+          ],
+          onChanged: _busy
+              ? null
+              : (width) {
+                  if (width == null) return;
+                  setState(() {
+                    _widgetWidth = width;
+                    _approved = false;
+                  });
+                },
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          'Choose only your verified printable width, not roll width. Widget raster only; inspect text and barcode readability after resizing.',
+        ),
+        const SizedBox(height: 8),
         DropdownButtonFormField<PaperSize>(
           isExpanded: true,
           initialValue: _paper,
@@ -1046,18 +1107,26 @@ class _PrintLabState extends State<PrintLab> {
         key: ValueKey(_bleTuning),
         isExpanded: true,
         initialValue: _bleTuning,
-        decoration: const InputDecoration(labelText: 'Browser BLE transfer tuning'),
-        items: [for (final tuning in LabBleTuning.values)
-          DropdownMenuItem(value: tuning, child: Text(tuning.label))],
-        onChanged: _busy || !_ready ? null : (tuning) {
-          if (tuning == null || tuning == _bleTuning) return;
-          setState(() {
-            _bleTuning = tuning;
-            _approved = false;
-          });
-        },
+        decoration: const InputDecoration(
+          labelText: 'Browser BLE transfer tuning',
+        ),
+        items: [
+          for (final tuning in LabBleTuning.values)
+            DropdownMenuItem(value: tuning, child: Text(tuning.label)),
+        ],
+        onChanged: _busy || !_ready
+            ? null
+            : (tuning) {
+                if (tuning == null || tuning == _bleTuning) return;
+                setState(() {
+                  _bleTuning = tuning;
+                  _approved = false;
+                });
+              },
       ),
-      const Text('Trials are explicit and require a writable characteristic with acknowledged writes. Larger chunks may fail on some printers. Test the paper after each job. The conservative default is restored for a new selection, disconnect or failed transfer; tuning is not saved or retried.'),
+      const Text(
+        'Trials are explicit and require a writable characteristic with acknowledged writes. Larger chunks may fail on some printers. Test the paper after each job. The conservative default is restored for a new selection, disconnect or failed transfer; tuning is not saved or retried.',
+      ),
       const SizedBox(height: 8),
     ],
     CheckboxListTile(

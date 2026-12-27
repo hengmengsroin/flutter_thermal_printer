@@ -355,48 +355,54 @@ void main() {
     },
   );
 
-  test('XP-P326B two observed pairs require explicit profile choice and no re-prompt', () async {
-    ble
-      ..profileService = 'e7810a71-73ae-499d-8c15-faa9aef0c3f2'
-      ..profileCharacteristic = 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f'
-      ..secondKnownPair = true;
-    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
-    final ambiguous = await thermal.connectWebBluetoothPrinter(printer);
-    expect(
-      ambiguous.stage,
-      WebBluetoothConnectionStage.ambiguousWritableTarget,
-    );
-    expect(ambiguous.matchedTargets, hasLength(2));
-    expect(
-      ambiguous.matchedTargets.map((p) => p.serviceUuid),
-      containsAll([ble.profileService, '000018f0-0000-1000-8000-00805f9b34fb']),
-    );
-    expect(ble.writes, isEmpty);
-    final rejected = await thermal.selectWebBluetoothPrinterProfile(
-      printer,
-      const WebBluetoothGattTarget(
-        '0000ff00-0000-1000-8000-00805f9b34fb',
-        '0000ff02-0000-1000-8000-00805f9b34fb',
-      ),
-    );
-    expect(rejected.stage, WebBluetoothConnectionStage.profileNotAvailable);
-    final chosen = ambiguous.matchedTargets.singleWhere(
-      (p) => p.serviceUuid == ble.profileService,
-    );
-    final ready = await thermal.selectWebBluetoothPrinterProfile(
-      printer,
-      chosen,
-    );
-    expect(ready.ready, isTrue);
-    expect(ready.matchedTargets.single.serviceUuid, chosen.serviceUuid);
-    expect(ble.chooserCalls, 1);
-    expect(ble.writes, isEmpty);
-    expect(await thermal.printData(printer, [42]), isTrue);
-    expect(ble.writes, [
-      [42],
-    ]);
-    await thermal.disconnect(printer);
-  });
+  test(
+    'XP-P326B two observed pairs require explicit profile choice and no re-prompt',
+    () async {
+      ble
+        ..profileService = 'e7810a71-73ae-499d-8c15-faa9aef0c3f2'
+        ..profileCharacteristic = 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f'
+        ..secondKnownPair = true;
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      final ambiguous = await thermal.connectWebBluetoothPrinter(printer);
+      expect(
+        ambiguous.stage,
+        WebBluetoothConnectionStage.ambiguousWritableTarget,
+      );
+      expect(ambiguous.matchedTargets, hasLength(2));
+      expect(
+        ambiguous.matchedTargets.map((p) => p.serviceUuid),
+        containsAll([
+          ble.profileService,
+          '000018f0-0000-1000-8000-00805f9b34fb',
+        ]),
+      );
+      expect(ble.writes, isEmpty);
+      final rejected = await thermal.selectWebBluetoothPrinterProfile(
+        printer,
+        const WebBluetoothGattTarget(
+          '0000ff00-0000-1000-8000-00805f9b34fb',
+          '0000ff02-0000-1000-8000-00805f9b34fb',
+        ),
+      );
+      expect(rejected.stage, WebBluetoothConnectionStage.profileNotAvailable);
+      final chosen = ambiguous.matchedTargets.singleWhere(
+        (p) => p.serviceUuid == ble.profileService,
+      );
+      final ready = await thermal.selectWebBluetoothPrinterProfile(
+        printer,
+        chosen,
+      );
+      expect(ready.ready, isTrue);
+      expect(ready.matchedTargets.single.serviceUuid, chosen.serviceUuid);
+      expect(ble.chooserCalls, 1);
+      expect(ble.writes, isEmpty);
+      expect(await thermal.printData(printer, [42]), isTrue);
+      expect(ble.writes, [
+        [42],
+      ]);
+      await thermal.disconnect(printer);
+    },
+  );
 
   test(
     'fresh picker selection invalidates previously observed profile choice',
@@ -537,33 +543,36 @@ void main() {
     },
   );
 
-  test('conflicting saved pairs fail closed and forget requires a new confirmation', () async {
-    ble.secondKnownPair = true;
-    final first = WebBluetoothProfilePreference(
-      browserDeviceId: ble.id,
-      serviceUuid: FakeBlePlatform.serviceId,
-      characteristicUuid: FakeBlePlatform.characteristicId,
-    );
-    final second = WebBluetoothProfilePreference(
-      browserDeviceId: ble.id,
-      serviceUuid: '000018f0-0000-1000-8000-00805f9b34fb',
-      characteristicUuid: '00002af1-0000-1000-8000-00805f9b34fb',
-    );
-    final printer = (await thermal.requestWebBluetoothPrinterAuto(
-      rememberedProfiles: [first, second],
-    ))!;
-    final report = await thermal.connectWebBluetoothPrinter(printer);
-    expect(report.rememberedProfileRejected, isTrue);
-    expect(report.ready, isFalse);
-    thermal.forgetWebBluetoothPrinterProfile(printer);
-    final afterForget = await thermal.connectWebBluetoothPrinter(printer);
-    expect(
-      afterForget.stage,
-      WebBluetoothConnectionStage.ambiguousWritableTarget,
-    );
-    expect(afterForget.rememberedProfileReused, isFalse);
-    expect(ble.writes, isEmpty);
-  });
+  test(
+    'conflicting saved pairs fail closed and forget requires a new confirmation',
+    () async {
+      ble.secondKnownPair = true;
+      final first = WebBluetoothProfilePreference(
+        browserDeviceId: ble.id,
+        serviceUuid: FakeBlePlatform.serviceId,
+        characteristicUuid: FakeBlePlatform.characteristicId,
+      );
+      final second = WebBluetoothProfilePreference(
+        browserDeviceId: ble.id,
+        serviceUuid: '000018f0-0000-1000-8000-00805f9b34fb',
+        characteristicUuid: '00002af1-0000-1000-8000-00805f9b34fb',
+      );
+      final printer = (await thermal.requestWebBluetoothPrinterAuto(
+        rememberedProfiles: [first, second],
+      ))!;
+      final report = await thermal.connectWebBluetoothPrinter(printer);
+      expect(report.rememberedProfileRejected, isTrue);
+      expect(report.ready, isFalse);
+      thermal.forgetWebBluetoothPrinterProfile(printer);
+      final afterForget = await thermal.connectWebBluetoothPrinter(printer);
+      expect(
+        afterForget.stage,
+        WebBluetoothConnectionStage.ambiguousWritableTarget,
+      );
+      expect(afterForget.rememberedProfileReused, isFalse);
+      expect(ble.writes, isEmpty);
+    },
+  );
 
   test(
     'uncertain write invalidates prior accepted-transfer evidence for remember',
@@ -635,77 +644,136 @@ void main() {
     );
   });
 
-  test('explicit acknowledged tuning preserves exact bytes and chunk order', () async {
-    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
-    expect(await thermal.connect(printer), isTrue);
-    final bytes = List<int>.generate(137, (index) => index % 256);
-    expect(await thermal.printData(
-      printer, bytes,
-      longData: true,
-      webBleTransferOptions: const WebBleTransferOptions(chunkSize: 64, interChunkDelay: Duration.zero),
-    ), isTrue);
-    expect(ble.writes.map((part) => part.length), [64, 64, 9]);
-    expect(ble.writes.expand((part) => part), bytes);
-    expect(ble.modes, everyElement(BleOutputProperty.withResponse));
-    ble.writes.clear();
-    expect(await thermal.printData(printer, bytes, longData: false), isTrue);
-    expect(ble.writes.map((part) => part.length), [20,20,20,20,20,20,17]);
-    await thermal.disconnect(printer);
-  });
+  test(
+    'explicit acknowledged tuning preserves exact bytes and chunk order',
+    () async {
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      expect(await thermal.connect(printer), isTrue);
+      final bytes = List<int>.generate(137, (index) => index % 256);
+      expect(
+        await thermal.printData(
+          printer,
+          bytes,
+          longData: true,
+          webBleTransferOptions: const WebBleTransferOptions(
+            chunkSize: 64,
+            interChunkDelay: Duration.zero,
+          ),
+        ),
+        isTrue,
+      );
+      expect(ble.writes.map((part) => part.length), [64, 64, 9]);
+      expect(ble.writes.expand((part) => part), bytes);
+      expect(ble.modes, everyElement(BleOutputProperty.withResponse));
+      ble.writes.clear();
+      expect(await thermal.printData(printer, bytes), isTrue);
+      expect(ble.writes.map((part) => part.length), [
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        17,
+      ]);
+      await thermal.disconnect(printer);
+    },
+  );
 
-  test('explicit tuning rejects no-response-only device before first write', () async {
-    ble.withoutResponse = true;
-    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
-    expect(await thermal.connect(printer), isTrue);
-    expect(await thermal.printData(
-      printer, [1,2,3],
-      webBleTransferOptions: const WebBleTransferOptions(chunkSize: 64, interChunkDelay: Duration.zero),
-    ), isFalse);
-    expect(ble.writes, isEmpty);
-    // No uncertain write occurred and ordinary untuned use still works.
-    expect(await thermal.printData(printer, [4]), isTrue);
-    expect(ble.modes, [BleOutputProperty.withoutResponse]);
-  });
+  test(
+    'explicit tuning rejects no-response-only device before first write',
+    () async {
+      ble.withoutResponse = true;
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      expect(await thermal.connect(printer), isTrue);
+      expect(
+        await thermal.printData(
+          printer,
+          [1, 2, 3],
+          webBleTransferOptions: const WebBleTransferOptions(
+            chunkSize: 64,
+            interChunkDelay: Duration.zero,
+          ),
+        ),
+        isFalse,
+      );
+      expect(ble.writes, isEmpty);
+      // No uncertain write occurred and ordinary untuned use still works.
+      expect(await thermal.printData(printer, [4]), isTrue);
+      expect(ble.modes, [BleOutputProperty.withoutResponse]);
+    },
+  );
 
-  test('invalid tuning and conflicting chunk argument reject before writing', () async {
-    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
-    expect(await thermal.connect(printer), isTrue);
-    for (final options in const [
-      WebBleTransferOptions(chunkSize: 0, interChunkDelay: Duration.zero),
-      WebBleTransferOptions(chunkSize: 513, interChunkDelay: Duration.zero),
-      WebBleTransferOptions(chunkSize: 64, interChunkDelay: Duration(milliseconds: -1)),
-      WebBleTransferOptions(chunkSize: 64, interChunkDelay: Duration(milliseconds: 101)),
-    ]) {
-      await expectLater(thermal.printData(printer,[1],webBleTransferOptions: options), throwsArgumentError);
-    }
-    await expectLater(thermal.printData(printer,[1],chunkSize: 20,
-      webBleTransferOptions: const WebBleTransferOptions(chunkSize: 64,interChunkDelay: Duration.zero)), throwsArgumentError);
-    expect(ble.writes, isEmpty);
-  });
+  test(
+    'invalid tuning and conflicting chunk argument reject before writing',
+    () async {
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      expect(await thermal.connect(printer), isTrue);
+      for (final options in const [
+        WebBleTransferOptions(chunkSize: 0, interChunkDelay: Duration.zero),
+        WebBleTransferOptions(chunkSize: 513, interChunkDelay: Duration.zero),
+        WebBleTransferOptions(
+          chunkSize: 64,
+          interChunkDelay: Duration(milliseconds: -1),
+        ),
+        WebBleTransferOptions(
+          chunkSize: 64,
+          interChunkDelay: Duration(milliseconds: 101),
+        ),
+      ]) {
+        await expectLater(
+          thermal.printData(printer, [1], webBleTransferOptions: options),
+          throwsArgumentError,
+        );
+      }
+      await expectLater(
+        thermal.printData(
+          printer,
+          [1],
+          chunkSize: 20,
+          webBleTransferOptions: const WebBleTransferOptions(
+            chunkSize: 64,
+            interChunkDelay: Duration.zero,
+          ),
+        ),
+        throwsArgumentError,
+      );
+      expect(ble.writes, isEmpty);
+    },
+  );
 
-  test('uncertain tuned large write quarantines queued job without fallback', () async {
-    final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
-    expect(await thermal.connect(printer), isTrue);
-    ble
-      ..firstWriteStarted = Completer<void>()
-      ..firstWriteGate = Completer<void>()
-      ..failWrite = true;
-    final first = thermal.printData(printer, List.filled(900, 9),
-      longData: true,
-      webBleTransferOptions: const WebBleTransferOptions(chunkSize: 128,interChunkDelay: Duration.zero));
-    await ble.firstWriteStarted!.future;
-    final queued = thermal.printData(printer, [7]);
-    ble.firstWriteGate!.complete();
-    expect(await first, isFalse);
-    expect(await queued, isFalse);
-    expect(ble.writes.map((part) => part.length), [128]);
-    ble.failWrite = false;
-    expect(await thermal.printData(printer, [8]), isFalse);
-    expect(ble.writes, hasLength(1));
-    expect(await thermal.connect(printer), isTrue);
-    expect(await thermal.printData(printer, [8]), isTrue);
-    expect(ble.writes.last, [8]);
-  });
+  test(
+    'uncertain tuned large write quarantines queued job without fallback',
+    () async {
+      final printer = (await thermal.requestWebBluetoothPrinterAuto())!;
+      expect(await thermal.connect(printer), isTrue);
+      ble
+        ..firstWriteStarted = Completer<void>()
+        ..firstWriteGate = Completer<void>()
+        ..failWrite = true;
+      final first = thermal.printData(
+        printer,
+        List.filled(900, 9),
+        longData: true,
+        webBleTransferOptions: const WebBleTransferOptions(
+          chunkSize: 128,
+          interChunkDelay: Duration.zero,
+        ),
+      );
+      await ble.firstWriteStarted!.future;
+      final queued = thermal.printData(printer, [7]);
+      ble.firstWriteGate!.complete();
+      expect(await first, isFalse);
+      expect(await queued, isFalse);
+      expect(ble.writes.map((part) => part.length), [128]);
+      ble.failWrite = false;
+      expect(await thermal.printData(printer, [8]), isFalse);
+      expect(ble.writes, hasLength(1));
+      expect(await thermal.connect(printer), isTrue);
+      expect(await thermal.printData(printer, [8]), isTrue);
+      expect(ble.writes.last, [8]);
+    },
+  );
 
   test('refresh never prompts or invokes unavailable native scan', () async {
     await thermal.getPrinters();
@@ -782,18 +850,21 @@ void main() {
     },
   );
 
-  test('overlapping chooser rejected and stopped chooser result ignored', () async {
-    final selection = Completer<BleDevice>();
-    ble.pendingSelection = selection;
-    final first = thermal.requestWebBluetoothPrinter(serviceUuid: 'ff00');
-    // Use nullable API directly because stopScan invalidates pending selection.
-    final second = thermal.requestWebBluetoothPrinter(serviceUuid: 'ff00');
-    await expectLater(second, throwsStateError);
-    await thermal.stopScan();
-    selection.complete(BleDevice(deviceId: ble.id, name: 'Late'));
-    expect(await first, isNull);
-    expect(ble.chooserCalls, 1);
-  });
+  test(
+    'overlapping chooser rejected and stopped chooser result ignored',
+    () async {
+      final selection = Completer<BleDevice>();
+      ble.pendingSelection = selection;
+      final first = thermal.requestWebBluetoothPrinter(serviceUuid: 'ff00');
+      // Use nullable API directly because stopScan invalidates pending selection.
+      final second = thermal.requestWebBluetoothPrinter(serviceUuid: 'ff00');
+      await expectLater(second, throwsStateError);
+      await thermal.stopScan();
+      selection.complete(BleDevice(deviceId: ble.id, name: 'Late'));
+      expect(await first, isNull);
+      expect(ble.chooserCalls, 1);
+    },
+  );
 
   test(
     'queued bytes are immutable and old jobs never cross reconnect',

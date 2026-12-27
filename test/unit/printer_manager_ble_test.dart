@@ -153,9 +153,17 @@ void main() {
       final printer = printerFor(id);
       await manager.connect(printer);
       final bytes = List<int>.generate(60, (i) => i);
-      expect(await manager.printData(printer, bytes,
-        webBleTransferOptions: const WebBleTransferOptions(chunkSize: 128,interChunkDelay: Duration.zero),
-      ), isTrue);
+      expect(
+        await manager.printData(
+          printer,
+          bytes,
+          webBleTransferOptions: const WebBleTransferOptions(
+            chunkSize: 128,
+            interChunkDelay: Duration.zero,
+          ),
+        ),
+        isTrue,
+      );
       expect(ble.requestMtuCalls, 1);
       expect(ble.writes.map((w) => w.length), [27, 27, 6]);
       expect(ble.writes.expand((part) => part), bytes);

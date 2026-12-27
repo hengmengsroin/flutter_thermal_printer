@@ -10,8 +10,9 @@ import 'package:screenshot/screenshot.dart';
 
 import 'printer_manager.dart';
 import 'utils/ble_config.dart';
-import 'utils/printer.dart';
 import 'utils/prepared_widget_print.dart';
+import 'utils/printer.dart';
+import 'utils/widget_raster_fit.dart';
 import 'web/web_ble_transfer_options.dart';
 import 'web/web_bluetooth_diagnostic.dart';
 
@@ -20,9 +21,9 @@ export 'package:flutter_thermal_printer/network/network_printer.dart';
 export 'package:flutter_thermal_printer/utils/ble_config.dart';
 export 'package:flutter_thermal_printer/utils/printer.dart';
 export 'package:universal_ble/universal_ble.dart';
+
 export 'utils/prepared_widget_print.dart';
 export 'web/web_ble_transfer_options.dart';
-
 export 'web/web_bluetooth_diagnostic.dart';
 
 /// Main class for thermal printer operations across all platforms
@@ -262,7 +263,9 @@ class FlutterThermalPrinter {
   }
 
   /// Captures [widget] and prepares the exact ESC/POS raster without changing
-  /// pixels, banding or cutter behavior. No connection or print data is sent.
+  /// pixels, banding or cutter behavior by default. No print data is sent.
+  /// [maxWidthDots] optionally fits an image to a calibrated printhead; it
+  /// must be a positive multiple of eight. Images are never enlarged to fit.
   /// The result can be previewed or reused for a separately confirmed job.
   Future<PreparedWidgetPrint> prepareWidgetPrint(
     BuildContext context, {
@@ -272,7 +275,9 @@ class FlutterThermalPrinter {
     PaperSize paperSize = PaperSize.mm80,
     CapabilityProfile? profile,
     bool cutAfterPrinted = true,
+    int? maxWidthDots,
   }) async {
+    validateRasterWidth(maxWidthDots);
     final controller = ScreenshotController();
     final captureWatch = Stopwatch()..start();
     final image = await controller.captureFromLongWidget(
@@ -288,12 +293,13 @@ class FlutterThermalPrinter {
     if (imagebytes == null) {
       throw Exception('Failed to decode image for chunked printing');
     }
-    imagebytes = _buildImageRasterAvailable(imagebytes);
+    imagebytes = fitWidgetRaster(imagebytes, maxWidthDots: maxWidthDots);
     // Keep precisely the same spooler and 30-row band behavior.
-    final raster = !kIsWeb &&
-        (Platform.isMacOS || Platform.isWindows) &&
-        (printer.isSystemPrinter ||
-            printer.connectionType == ConnectionType.USB)
+    final raster =
+        !kIsWeb &&
+            (Platform.isMacOS || Platform.isWindows) &&
+            (printer.isSystemPrinter ||
+                printer.connectionType == ConnectionType.USB)
         ? ticket.imageRaster(imagebytes)
         : _processImageInChunks(imagebytes, ticket);
     final bytes = [...raster, if (cutAfterPrinted) ...ticket.cut()];
@@ -319,6 +325,7 @@ class FlutterThermalPrinter {
     PaperSize paperSize = PaperSize.mm80,
     CapabilityProfile? profile,
     bool cutAfterPrinted = true,
+    int? maxWidthDots,
     int? chunkSize,
     WebBleTransferOptions? webBleTransferOptions,
   }) async {
@@ -331,6 +338,7 @@ class FlutterThermalPrinter {
         paperSize: paperSize,
         profile: profile,
         cutAfterPrinted: cutAfterPrinted,
+        maxWidthDots: maxWidthDots,
       );
       // One immutable job so another print cannot split the image and cut.
       return await printData(
@@ -398,5 +406,4 @@ class FlutterThermalPrinter {
     }
     return number + (8 - (number % 8));
   }
-
 }

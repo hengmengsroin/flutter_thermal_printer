@@ -725,9 +725,8 @@ class PrinterManager {
         return FlutterThermalPrinterPlatform.instance.connect(device);
       }
     } else if (device.connectionType == ConnectionType.NETWORK) {
-      final result = await _networkClient(
-        device,
-      )?.connect(timeout: connectionTimeout);
+      final result = await _networkClient(device)
+          ?.connect(timeout: connectionTimeout);
       return result == NetworkPrintResult.success;
     } else if (device.connectionType == ConnectionType.BLE) {
       try {
@@ -992,7 +991,9 @@ class PrinterManager {
     if (tuning != null) {
       tuning.validate();
       if (chunkSize != null) {
-        throw ArgumentError('Use either chunkSize or webBleTransferOptions, not both');
+        throw ArgumentError(
+          'Use either chunkSize or webBleTransferOptions, not both',
+        );
       }
     }
     // A queued web job belongs to the connection that admitted it. Never
@@ -1098,8 +1099,11 @@ class PrinterManager {
           log('No write characteristic found');
           return false;
         }
-        final withResponse = !kIsWeb ||
-            target.characteristic.properties.contains(CharacteristicProperty.write);
+        final withResponse =
+            !kIsWeb ||
+            target.characteristic.properties.contains(
+              CharacteristicProperty.write,
+            );
         if (webBleTransferOptions != null && !withResponse) {
           // A no-response-only characteristic cannot safely use the optional
           // acknowledged tuning path. Fail before the first write.
@@ -1107,7 +1111,8 @@ class PrinterManager {
         }
         final maxChunkSize =
             webBleTransferOptions?.chunkSize ?? chunkSize ?? target.chunkSize;
-        final interChunkDelay = webBleTransferOptions?.interChunkDelay ??
+        final interChunkDelay =
+            webBleTransferOptions?.interChunkDelay ??
             (longData ? const Duration(milliseconds: 10) : Duration.zero);
 
         for (var i = 0; i < bytes.length; i += maxChunkSize) {
@@ -1486,9 +1491,8 @@ class PrinterManager {
     if (generation != _queueScanGeneration) {
       return;
     }
-    _usbSubscription = Stream<void>.periodic(
-      refreshDuration,
-    ).listen((_) => unawaited(guardedRefresh()));
+    _usbSubscription = Stream<void>.periodic(refreshDuration)
+        .listen((_) => unawaited(guardedRefresh()));
   }
 
   /// The native macOS API enumerates installed queues of every transport.

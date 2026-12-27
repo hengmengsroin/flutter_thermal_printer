@@ -19,11 +19,19 @@ class WebBleTransferOptions {
 
   void validate() {
     if (chunkSize < 1 || chunkSize > 512) {
-      throw ArgumentError.value(chunkSize, 'chunkSize', 'must be in 1..512 bytes');
+      throw ArgumentError.value(
+        chunkSize,
+        'chunkSize',
+        'must be in 1..512 bytes',
+      );
     }
     if (interChunkDelay < Duration.zero ||
         interChunkDelay > const Duration(milliseconds: 100)) {
-      throw ArgumentError.value(interChunkDelay, 'interChunkDelay', 'must be in 0..100ms');
+      throw ArgumentError.value(
+        interChunkDelay,
+        'interChunkDelay',
+        'must be in 0..100ms',
+      );
     }
   }
 }
