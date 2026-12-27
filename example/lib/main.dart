@@ -1,474 +1,795 @@
-// ignore_for_file: depend_on_referenced_packages
-
 import 'dart:async';
-import 'dart:developer';
 
-// shortcut: material.dart is deprecated in newer stable Flutter for package:material_ui;
-// switch once the example can require that Flutter version.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_thermal_printer/flutter_thermal_printer.dart';
 
-void main() {
-  runApp(const MyApp());
+import 'lab_job.dart';
+
+void main() => runApp(const MyApp());
+
+/// Small boundary so the example can be exercised without hardware.
+abstract class LabTransport {
+  Stream<List<Printer>> get devices;
+  bool get usbAvailable;
+  Future<Printer?> chooseUsb();
+  Future<Printer?> chooseBluetooth();
+  Future<Printer?> chooseManual(String service, String? characteristic);
+  Future<void> discover(List<ConnectionType> types);
+  Future<void> stop();
+  Future<bool> connect(Printer printer);
+  Future<void> disconnect(Printer printer);
+  Future<bool> send(Printer printer, LabJob job);
+  Future<bool> sendWidget(
+    BuildContext context,
+    Printer printer,
+    PaperSize paper,
+    bool cut,
+  );
 }
 
-class MyApp extends StatefulWidget {
-  const MyApp({super.key});
-
+class PluginLabTransport implements LabTransport {
+  final _thermal = FlutterThermalPrinter.instance;
   @override
-  State<MyApp> createState() => _MyAppState();
+  Stream<List<Printer>> get devices => _thermal.devicesStream;
+  @override
+  bool get usbAvailable => _thermal.isWebUsbSupported;
+  @override
+  Future<Printer?> chooseUsb() => _thermal.requestWebUsbPrinter();
+  @override
+  Future<Printer?> chooseBluetooth() =>
+      _thermal.requestWebBluetoothPrinterAuto();
+  @override
+  Future<Printer?> chooseManual(String service, String? characteristic) =>
+      _thermal.requestWebBluetoothPrinter(
+        serviceUuid: service,
+        writeCharacteristicUuid: characteristic,
+      );
+  @override
+  Future<void> discover(List<ConnectionType> types) =>
+      _thermal.getPrinters(connectionTypes: types);
+  @override
+  Future<void> stop() => _thermal.stopScan();
+  @override
+  Future<bool> connect(Printer printer) => _thermal.connect(printer);
+  @override
+  Future<void> disconnect(Printer printer) => _thermal.disconnect(printer);
+  @override
+  Future<bool> send(Printer printer, LabJob job) =>
+      _thermal.printData(printer, job.bytes, longData: job.longData);
+  @override
+  Future<bool> sendWidget(
+    BuildContext context,
+    Printer printer,
+    PaperSize paper,
+    bool cut,
+  ) =>
+      _thermal.printWidget(
+        context,
+        printer: printer,
+        widget: const WidgetReceipt(),
+        paperSize: paper,
+        cutAfterPrinted: cut,
+      );
 }
 
-class _MyAppState extends State<MyApp> {
-  final _flutterThermalPrinterPlugin = FlutterThermalPrinter.instance;
-
-  String _ip = '192.168.0.100';
-  String _port = '9100';
-  String _webService = '';
-  String _webCharacteristic = '';
-  String? _webStatus;
-  bool _webChoosing = false;
-
-  List<Printer> printers = [];
-
-  StreamSubscription<List<Printer>>? _devicesStreamSubscription;
-
-  // Get Printer List
-  void startScan() async {
-    await _devicesStreamSubscription?.cancel();
-    _devicesStreamSubscription = _flutterThermalPrinterPlugin.devicesStream
-        .listen((List<Printer> event) {
-      setState(() {
-        printers = event;
-        printers.removeWhere(
-          (element) => element.name == null || element.name == '',
-        );
-      });
-    });
-    await _flutterThermalPrinterPlugin.getPrinters(
-      connectionTypes: [
-        ConnectionType.USB,
-        ConnectionType.BLE,
-        ConnectionType.NETWORK,
-      ],
-    );
-  }
-
-  Future<void> chooseWebBluetoothPrinter() async {
-    if (_webChoosing) return;
-    if (_webService.trim().isEmpty) {
-      setState(() => _webStatus = 'Enter the printer GATT service UUID first.');
-      return;
-    }
-    setState(() {
-      _webChoosing = true;
-      _webStatus = null;
-    });
-    try {
-      final printer =
-          await _flutterThermalPrinterPlugin.requestWebBluetoothPrinter(
-        serviceUuid: _webService.trim(),
-        writeCharacteristicUuid: _webCharacteristic.trim().isEmpty
-            ? null
-            : _webCharacteristic.trim(),
+class MyApp extends StatelessWidget {
+  const MyApp({super.key, this.transport, this.web = kIsWeb});
+  final LabTransport? transport;
+  final bool web;
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'Thermal Print Lab',
+        theme: ThemeData(
+          colorSchemeSeed: const Color(0xFF17684B),
+          useMaterial3: true,
+          brightness: Brightness.light,
+        ),
+        darkTheme: ThemeData(
+          colorSchemeSeed: const Color(0xFF17684B),
+          useMaterial3: true,
+          brightness: Brightness.dark,
+        ),
+        home: PrintLab(transport: transport ?? PluginLabTransport(), web: web),
       );
-      if (!mounted) return;
-      setState(
-        () => _webStatus = printer == null
-            ? 'No printer selected.'
-            : 'Selected ${printer.name}. Tap the list entry to connect.',
-      );
-    } catch (e) {
-      if (mounted) {
-        setState(() => _webStatus = 'Bluetooth selection failed: $e');
-      }
-    } finally {
-      if (mounted) setState(() => _webChoosing = false);
-    }
-  }
+}
 
-  Future<void> chooseWebUsbPrinter() async {
-    if (_webChoosing) return;
-    setState(() {
-      _webChoosing = true;
-      _webStatus = null;
-    });
-    try {
-      final printer = await _flutterThermalPrinterPlugin.requestWebUsbPrinter();
-      if (!mounted) return;
-      setState(() => _webStatus = printer == null
-          ? 'No USB printer selected.'
-          : 'Selected ${printer.name}. Tap it to connect.');
-    } catch (e) {
-      if (mounted) setState(() => _webStatus = 'USB selection failed: $e');
-    } finally {
-      if (mounted) setState(() => _webChoosing = false);
-    }
-  }
+class PrintLab extends StatefulWidget {
+  const PrintLab({super.key, required this.transport, required this.web});
+  final LabTransport transport;
+  final bool web;
+  @override
+  State<PrintLab> createState() => _PrintLabState();
+}
+
+class _PrintLabState extends State<PrintLab> {
+  LabTransport get transport => widget.transport;
+  final _service = TextEditingController();
+  final _characteristic = TextEditingController();
+  final _host = TextEditingController();
+  final _port = TextEditingController(text: '9100');
+  StreamSubscription<List<Printer>>? _subscription;
+  List<Printer> _devices = [];
+  Printer? _network;
+  Printer? _selected;
+  LabProtocol _protocol = LabProtocol.escPos;
+  LabSample _sample = LabSample.receipt;
+  PaperSize _paper = PaperSize.mm58;
+  LabJob? _job;
+  bool _cut = false;
+  bool _ready = false;
+  bool _approved = false;
+  bool _busy = false;
+  bool _preparing = false;
+  int _prepareVersion = 0;
+  String _status = 'Select a printer. No job is sent automatically.';
+  String? _lastResult;
+
+  String _key(Printer p) =>
+      '${p.connectionTypeString}:${p.queueName ?? p.address ?? ''}:${p.vendorId ?? ''}:${p.productId ?? ''}';
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
-      _flutterThermalPrinterPlugin.bleConfig = const BleConfig(
-        connectionTimeout: Duration(seconds: 3),
-      );
-      startScan();
+    _subscription = transport.devices.listen(
+      _onDevices,
+      onError: (Object _) {
+        if (mounted) setState(() => _status = 'Discovery interrupted.');
+      },
+    );
+    unawaited(_prepare());
+  }
+
+  void _onDevices(List<Printer> devices) {
+    if (!mounted) return;
+    setState(() {
+      _devices = List<Printer>.of(devices);
+      final selection = _selected;
+      if (selection != null && !identical(selection, _network)) {
+        final matches = devices.where((p) => _key(p) == _key(selection));
+        if (matches.isNotEmpty) {
+          _selected = matches.first;
+          if (matches.first.isConnected == false && _ready) {
+            _ready = false;
+            _approved = false;
+            _status = 'Printer disconnected. Connect again before sending.';
+          }
+        }
+      }
     });
   }
 
-  stopScan() {
-    _flutterThermalPrinterPlugin.stopScan();
-  }
-
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      home: Scaffold(
-        appBar: AppBar(
-          title: const Text('Plugin example app'),
-          systemOverlayStyle: const SystemUiOverlayStyle(
-            statusBarColor: Colors.transparent,
-          ),
-        ),
-        body: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (!kIsWeb) ...[
-                Text('NETWORK', style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 12),
-                TextFormField(
-                  initialValue: _ip,
-                  decoration: const InputDecoration(
-                    labelText: 'Enter IP Address',
-                  ),
-                  onChanged: (value) {
-                    _ip = value;
-                  },
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  initialValue: _port,
-                  decoration: const InputDecoration(labelText: 'Enter Port'),
-                  onChanged: (value) {
-                    _port = value;
-                  },
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    Expanded(
-                      child: ElevatedButton(
-                        onPressed: () async {
-                          final service = FlutterThermalPrinterNetwork(
-                            _ip,
-                            port: int.parse(_port),
-                          );
-                          await service.connect();
-                          final profile = await CapabilityProfile.load();
-                          final generator = Generator(PaperSize.mm80, profile);
-                          List<int> bytes = [];
-                          if (context.mounted) {
-                            bytes = await FlutterThermalPrinter.instance
-                                .screenShotWidget(
-                              context,
-                              generator: generator,
-                              widget: receiptWidget("Network"),
-                            );
-                            bytes += generator.cut();
-                            await service.printTicket(bytes);
-                          }
-                          await service.disconnect();
-                        },
-                        child: const Text('Test network printer'),
-                      ),
-                    ),
-                    const SizedBox(width: 22),
-                    Expanded(
-                      child: ElevatedButton(
-                        onPressed: () async {
-                          final service = FlutterThermalPrinterNetwork(
-                            _ip,
-                            port: int.parse(_port),
-                          );
-                          await service.connect();
-                          final bytes = await _generateReceipt();
-                          await service.printTicket(bytes);
-                          await service.disconnect();
-                        },
-                        child: const Text('Test network printer widget'),
-                      ),
-                    ),
-                  ],
-                ),
-              ] else ...[
-                const Text(
-                  'Web Bluetooth: HTTPS and a supported browser required.',
-                ),
-                TextFormField(
-                  decoration: const InputDecoration(
-                    labelText: 'Printer service UUID',
-                  ),
-                  onChanged: (value) => _webService = value,
-                ),
-                TextFormField(
-                  decoration: const InputDecoration(
-                    labelText: 'Write characteristic UUID (optional)',
-                  ),
-                  onChanged: (value) => _webCharacteristic = value,
-                ),
-                ElevatedButton(
-                  onPressed: _webChoosing ? null : chooseWebBluetoothPrinter,
-                  child: const Text('Choose Bluetooth printer'),
-                ),
-                if (_flutterThermalPrinterPlugin.isWebUsbSupported)
-                  ElevatedButton(
-                    onPressed: _webChoosing ? null : chooseWebUsbPrinter,
-                    child: const Text('Choose USB printer'),
-                  )
-                else
-                  const Text('WebUSB unavailable in this browser.'),
-                if (_webStatus != null) Text(_webStatus!),
-              ],
-              const SizedBox(height: 12),
-              const Divider(),
-              const SizedBox(height: 22),
-              Text(
-                'Discovered printers',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 22),
-              Row(
-                children: [
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: () {
-                        // startScan();
-                        startScan();
-                      },
-                      child: const Text('Get Printers'),
-                    ),
-                  ),
-                  const SizedBox(width: 22),
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: () {
-                        // startScan();
-                        stopScan();
-                      },
-                      child: const Text('Stop Scan'),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: ListView.builder(
-                  itemCount: printers.length,
-                  itemBuilder: (context, index) {
-                    return ListTile(
-                      onTap: () async {
-                        if (printers[index].isConnected ?? false) {
-                          await _flutterThermalPrinterPlugin.disconnect(
-                            printers[index],
-                          );
-                        } else {
-                          await _flutterThermalPrinterPlugin.connect(
-                            printers[index],
-                          );
-                        }
-                      },
-                      title: Text(printers[index].name ?? 'No Name'),
-                      subtitle: Text(
-                        "Connected: ${printers[index].isConnected ?? false} Via ${printers[index].connectionTypeString}",
-                      ),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.connect_without_contact),
-                        onPressed: () async {
-                          // final data = await _generateReceipt(
-                          //   type: printers[index].connectionTypeString,
-                          // );
-                          // await _flutterThermalPrinterPlugin.printData(
-                          //   printers[index],
-                          //   data,
-                          //   longData: true,
-                          // );
-
-                          final delivered =
-                              await _flutterThermalPrinterPlugin.printWidget(
-                            context,
-                            cutAfterPrinted: true,
-                            printer: printers[index],
-                            widget: receiptWidget(
-                              printers[index].connectionTypeString,
-                            ),
-                          );
-                          if (kIsWeb && mounted) {
-                            setState(() => _webStatus = delivered
-                                ? 'Transfer accepted. Check the printer output.'
-                                : 'Transfer incomplete or uncertain. Check the printer before retrying.');
-                          }
-                        },
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+  void dispose() {
+    unawaited(_subscription?.cancel() ?? Future<void>.value());
+    unawaited(transport.stop().catchError((Object _) {}));
+    _service.dispose();
+    _characteristic.dispose();
+    _host.dispose();
+    _port.dispose();
+    super.dispose();
   }
 
-  Future<List<int>> _generateReceipt({String? type}) async {
-    final profile = await CapabilityProfile.load();
-    final generator = Generator(PaperSize.mm80, profile);
-    List<int> bytes = [];
-    bytes += generator.text(
-      'FLUTTER THERMAL PRINTER',
-      styles: const PosStyles(
-        align: PosAlign.center,
-        bold: true,
-        height: PosTextSize.size2,
-        width: PosTextSize.size2,
-      ),
-    );
-    bytes += generator.hr();
-    bytes += generator.row([
-      PosColumn(text: 'Item', width: 6, styles: const PosStyles(bold: true)),
-      PosColumn(
-        text: 'Price',
-        width: 6,
-        styles: const PosStyles(align: PosAlign.right, bold: true),
-      ),
-    ]);
-    bytes += generator.hr();
-    bytes += generator.row([
-      PosColumn(text: 'Apple', width: 6),
-      PosColumn(
-        text: '\$1.00',
-        width: 6,
-        styles: const PosStyles(align: PosAlign.right),
-      ),
-    ]);
-    bytes += generator.row([
-      PosColumn(text: 'Banana', width: 6),
-      PosColumn(
-        text: '\$0.50',
-        width: 6,
-        styles: const PosStyles(align: PosAlign.right),
-      ),
-    ]);
-    bytes += generator.row([
-      PosColumn(text: 'Orange', width: 6),
-      PosColumn(
-        text: '\$0.75',
-        width: 6,
-        styles: const PosStyles(align: PosAlign.right),
-      ),
-    ]);
-    bytes += generator.hr();
-    bytes += generator.row([
-      PosColumn(text: 'Total', width: 6, styles: const PosStyles(bold: true)),
-      PosColumn(
-        text: '\$2.25',
-        width: 6,
-        styles: const PosStyles(align: PosAlign.right, bold: true),
-      ),
-    ]);
-    bytes += generator.feed(1);
-    bytes += generator.text(
-      'Printer Type: ${type ?? "Unknown"}',
-      styles: const PosStyles(align: PosAlign.left),
-    );
-    bytes += generator.feed(2);
-    bytes += generator.text(
-      'Thank you for your purchase!',
-      styles: const PosStyles(align: PosAlign.center),
-    );
-
-    bytes += generator.cut();
-    return bytes;
+  Future<void> _prepare() async {
+    final generation = ++_prepareVersion;
+    final protocol = _protocol;
+    final sample = _sample;
+    final paper = _paper;
+    final cut = _cut;
+    setState(() {
+      _preparing = true;
+      _approved = false;
+      _job = null;
+    });
+    try {
+      final job = await buildLabJob(
+        protocol,
+        sample,
+        paperSize: paper,
+        cut: cut,
+      );
+      if (!mounted || generation != _prepareVersion) return;
+      setState(() => _job = job);
+    } catch (_) {
+      if (mounted && generation == _prepareVersion) {
+        setState(() => _status = 'Could not prepare the requested test bytes.');
+      }
+    } finally {
+      if (mounted && generation == _prepareVersion) {
+        setState(() => _preparing = false);
+      }
+    }
   }
 
-  Widget receiptWidget(String printerType) {
-    log("Date1: ${DateTime.now()}");
-    final widget = SizedBox(
-      width: 550,
-      child: Material(
+  // Invokes the operation synchronously up to its first await. This is
+  // important: the browser chooser must remain in the button's user gesture.
+  Future<void> _perform(Future<void> Function() operation) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await operation();
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _status =
+              'Operation failed or was canceled. Check permissions and connection, then try again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _select(Printer printer) {
+    _selected = printer;
+    _ready = false;
+    _approved = false;
+    _lastResult = null;
+    _status = 'Selected ${printer.name ?? 'printer'}. Connect explicitly.';
+  }
+
+  Future<void> _choose(Future<Printer?> Function() chooser) =>
+      _perform(() async {
+        final printer = await chooser();
+        if (!mounted) return;
+        setState(() {
+          if (printer == null) {
+            _status = 'No device selected.';
+          } else {
+            if (!_devices.any((p) => _key(p) == _key(printer))) {
+              _devices = [..._devices, printer];
+            }
+            _select(printer);
+          }
+        });
+      });
+
+  Future<void> _discover(List<ConnectionType> types) => _perform(() async {
+        await transport.discover(types);
+        if (mounted) setState(() => _status = 'Discovery requested.');
+      });
+
+  void _addNetwork() {
+    final host = _host.text.trim();
+    final port = int.tryParse(_port.text.trim());
+    final uri = Uri.tryParse('tcp://$host');
+    if (host.isEmpty ||
+        host.contains(RegExp(r'\s')) ||
+        uri == null ||
+        uri.host.isEmpty ||
+        uri.hasPort ||
+        uri.userInfo.isNotEmpty ||
+        uri.path.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        port == null ||
+        port < 1 ||
+        port > 65535) {
+      setState(
+        () => _status = 'Enter a host or IPv4 address and port 1–65535.',
+      );
+      return;
+    }
+    final printer = Printer(
+      name: 'TCP printer',
+      address: '$host:$port',
+      connectionType: ConnectionType.NETWORK,
+    );
+    setState(() {
+      _network = printer;
+      _select(printer);
+    });
+  }
+
+  Future<void> _connect() => _perform(() async {
+        final selected = _selected;
+        if (selected == null) return;
+        final watch = Stopwatch()..start();
+        final ready = await transport.connect(selected);
+        if (!mounted) return;
+        setState(() {
+          _ready = ready;
+          _approved = false;
+          _status = ready
+              ? 'Connection ready (${watch.elapsedMilliseconds} ms).'
+              : 'Connection failed or printer profile unavailable. Select a supported device or use Advanced UUIDs.';
+        });
+      });
+
+  Future<void> _disconnect() => _perform(() async {
+        final selected = _selected;
+        if (selected == null) return;
+        // Even if the native queue cannot close, require a new explicit connect.
+        setState(() {
+          _ready = false;
+          _approved = false;
+        });
+        await transport.disconnect(selected);
+        if (mounted) {
+          setState(
+            () => _status =
+                'Session closed in this lab. Reconnect before sending.',
+          );
+        }
+      });
+
+  Future<void> _send({bool widgetApi = false}) async {
+    final printer = _selected;
+    final job = _job;
+    if (_busy ||
+        !_ready ||
+        !_approved ||
+        printer == null ||
+        job == null ||
+        (widgetApi && job.protocol != LabProtocol.escPos)) {
+      return;
+    }
+    await _perform(() async {
+      // Admission is consumed *before* invoking a print API. No repeats,
+      // background retries, implicit connect, or overlapping lab operations.
+      setState(() {
+        _approved = false;
+        _lastResult = null;
+      });
+      final watch = Stopwatch()..start();
+      bool accepted = false;
+      try {
+        accepted = widgetApi
+            ? await transport.sendWidget(context, printer, _paper, _cut)
+            : await transport.send(printer, job);
+      } catch (_) {
+        // Once admitted, an exception is also an uncertain delivery.
+      }
+      if (!mounted) return;
+      final outcome = accepted
+          ? 'Transfer accepted; inspect the paper to confirm printing.'
+          : 'Transfer incomplete or uncertain. Inspect the paper before reconnecting. No automatic retry.';
+      setState(() {
+        _lastResult = '${widgetApi ? 'Widget API' : job.protocol.label} · '
+            '${widgetApi ? 'generated raster' : '${job.bytes.length} bytes'} · '
+            '${watch.elapsedMilliseconds} ms\n$outcome';
+        _status = outcome;
+        if (!accepted) _ready = false;
+      });
+    });
+  }
+
+  Widget _section(String title, List<Widget> children) => Card(
+        margin: const EdgeInsets.only(bottom: 16),
         child: Padding(
-          padding: const EdgeInsets.all(16.0),
+          padding: const EdgeInsets.all(16),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Center(
-                child: Text(
-                  'FLUTTER THERMAL PRINTER',
-                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-                ),
-              ),
-              const Divider(thickness: 2),
-              const SizedBox(height: 10),
-              _buildReceiptRow('Item', 'Price'),
-              const Divider(),
-              _buildReceiptRow('Apple', '\$1.00'),
-              _buildReceiptRow('Banana', '\$0.50'),
-              _buildReceiptRow('Orange', '\$0.75'),
-              const Divider(thickness: 2),
-              _buildReceiptRow('Total', '\$2.25', isBold: true),
-              const SizedBox(height: 20),
-              _buildReceiptRow('Printer Type', printerType),
-              const SizedBox(height: 50),
-              const Center(
-                child: Text(
-                  'Thank you for your purchase!',
-                  style: TextStyle(fontSize: 16, fontStyle: FontStyle.italic),
-                ),
-              ),
+              Text(title, style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 12),
+              ...children,
             ],
           ),
         ),
-      ),
-    );
+      );
 
-    log("Date1: ${DateTime.now()}");
-    return widget;
-  }
-}
+  Widget _action(String label, VoidCallback? onPressed) =>
+      OutlinedButton(onPressed: _busy ? null : onPressed, child: Text(label));
 
-Widget _buildReceiptRow(
-  String leftText,
-  String rightText, {
-  bool isBold = false,
-}) {
-  return Padding(
-    padding: const EdgeInsets.symmetric(vertical: 4.0),
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          leftText,
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
-          ),
+  Widget _devicesPanel() {
+    final devices = [..._devices, if (_network != null) _network!];
+    return _section('1. Choose a printer', [
+      if (widget.web) ...[
+        const Text(
+          'Requires a secure origin (HTTPS or localhost) and a supported browser. Only explicitly selected Bluetooth or authorized raw USB printers; no browser TCP or OS queue discovery.',
         ),
-        Text(
-          rightText,
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _action(
+              'Scan Bluetooth',
+              () => unawaited(_choose(transport.chooseBluetooth)),
+            ),
+            _action(
+              'Choose USB',
+              transport.usbAvailable
+                  ? () => unawaited(_choose(transport.chooseUsb))
+                  : null,
+            ),
+            _action(
+              'Refresh authorized devices',
+              () => unawaited(
+                _discover(const [ConnectionType.USB, ConnectionType.BLE]),
+              ),
+            ),
+          ],
+        ),
+        if (!transport.usbAvailable)
+          const Text('WebUSB unavailable in this browser/context.'),
+        ExpansionTile(
+          title: const Text('Advanced: documented Bluetooth UUIDs'),
+          subtitle: const Text(
+            'For supported printers not recognized by automatic selection.',
           ),
+          children: [
+            TextField(
+              controller: _service,
+              enabled: !_busy,
+              decoration: const InputDecoration(labelText: 'Service UUID'),
+            ),
+            TextField(
+              controller: _characteristic,
+              enabled: !_busy,
+              decoration: const InputDecoration(
+                labelText: 'Write characteristic (optional)',
+              ),
+            ),
+            _action('Choose with UUIDs', () {
+              final service = _service.text.trim();
+              final characteristic = _characteristic.text.trim();
+              if (service.isEmpty) {
+                setState(() => _status = 'Enter the documented service UUID.');
+                return;
+              }
+              unawaited(
+                _choose(
+                  () => transport.chooseManual(
+                    service,
+                    characteristic.isEmpty ? null : characteristic,
+                  ),
+                ),
+              );
+            }),
+          ],
+        ),
+      ] else ...[
+        const Text(
+          'Scan Bluetooth LE, USB or installed system queues. Raw network printing uses a manually entered host and port.',
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _action(
+              'Scan all',
+              () => unawaited(_discover(ConnectionType.values)),
+            ),
+            _action(
+              'Bluetooth only',
+              () => unawaited(_discover(const [ConnectionType.BLE])),
+            ),
+            _action(
+              'USB / queues',
+              () => unawaited(
+                _discover(const [ConnectionType.USB, ConnectionType.NETWORK]),
+              ),
+            ),
+          ],
+        ),
+        ExpansionTile(
+          title: const Text('Native TCP printer'),
+          children: [
+            TextField(
+              controller: _host,
+              enabled: !_busy,
+              decoration: const InputDecoration(labelText: 'Host / IP'),
+            ),
+            TextField(
+              controller: _port,
+              enabled: !_busy,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Port'),
+            ),
+            _action('Select TCP printer', _addNetwork),
+          ],
         ),
       ],
-    ),
-  );
+      Align(
+        alignment: Alignment.centerLeft,
+        child: _action(
+          'Stop discovery',
+          () => unawaited(
+            _perform(() async {
+              await transport.stop();
+              if (mounted) setState(() => _status = 'Discovery stopped.');
+            }),
+          ),
+        ),
+      ),
+      const Divider(),
+      if (devices.isEmpty) const Text('No devices yet. Choose or scan above.'),
+      for (final printer in devices)
+        ListTile(
+          selected: _selected != null && _key(printer) == _key(_selected!),
+          title: Text(
+            printer.name?.isNotEmpty == true
+                ? printer.name!
+                : 'Unnamed printer',
+          ),
+          subtitle: Text(
+            printer.isSystemPrinter
+                ? 'Installed queue · ${printer.connectionTypeString}'
+                : printer.connectionTypeString,
+          ),
+          leading: Icon(
+            printer.connectionType == ConnectionType.BLE
+                ? Icons.bluetooth
+                : Icons.print_outlined,
+          ),
+          onTap: _busy ? null : () => setState(() => _select(printer)),
+        ),
+      const SizedBox(height: 8),
+      Text(
+        _selected == null
+            ? 'No printer selected'
+            : '${_selected!.name ?? 'Printer'} · ${_ready ? 'Ready' : 'Not connected'}',
+        style: Theme.of(context).textTheme.titleMedium,
+      ),
+      Wrap(
+        spacing: 8,
+        children: [
+          FilledButton(
+            onPressed: _busy || _selected == null || _ready
+                ? null
+                : () => unawaited(_connect()),
+            child: const Text('Connect'),
+          ),
+          _action(
+            'Disconnect',
+            _selected == null ? null : () => unawaited(_disconnect()),
+          ),
+        ],
+      ),
+      if (_busy) const LinearProgressIndicator(),
+      Text(_status),
+    ]);
+  }
+
+  Widget _jobPanel() {
+    final job = _job;
+    return _section('2. Prepare a test', [
+      DropdownButtonFormField<LabProtocol>(
+        isExpanded: true,
+        initialValue: _protocol,
+        decoration: const InputDecoration(labelText: 'Printer language'),
+        items: [
+          for (final protocol in LabProtocol.values)
+            DropdownMenuItem(value: protocol, child: Text(protocol.label)),
+        ],
+        onChanged: _busy
+            ? null
+            : (protocol) {
+                if (protocol == null) return;
+                setState(() => _protocol = protocol);
+                unawaited(_prepare());
+              },
+      ),
+      const SizedBox(height: 12),
+      DropdownButtonFormField<LabSample>(
+        isExpanded: true,
+        initialValue: _sample,
+        decoration: const InputDecoration(labelText: 'Sample'),
+        items: [
+          for (final sample in LabSample.values)
+            DropdownMenuItem(value: sample, child: Text(sample.label)),
+        ],
+        onChanged: _busy
+            ? null
+            : (sample) {
+                if (sample == null) return;
+                setState(() => _sample = sample);
+                unawaited(_prepare());
+              },
+      ),
+      if (_protocol == LabProtocol.escPos) ...[
+        DropdownButtonFormField<PaperSize>(
+          isExpanded: true,
+          initialValue: _paper,
+          decoration: const InputDecoration(labelText: 'Receipt width'),
+          items: const [
+            DropdownMenuItem(value: PaperSize.mm58, child: Text('58 mm')),
+            DropdownMenuItem(value: PaperSize.mm80, child: Text('80 mm')),
+          ],
+          onChanged: _busy
+              ? null
+              : (paper) {
+                  if (paper == null) return;
+                  setState(() => _paper = paper);
+                  unawaited(_prepare());
+                },
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Cut after printing (if supported)'),
+          value: _cut,
+          onChanged: _busy
+              ? null
+              : (cut) {
+                  setState(() => _cut = cut);
+                  unawaited(_prepare());
+                },
+        ),
+      ],
+      if (_preparing) const LinearProgressIndicator(),
+      if (job != null) ...[
+        Text('${job.media} · ${job.bytes.length} exact bytes'),
+        const SizedBox(height: 12),
+        const Text('Content preview (not a firmware-rendered image)'),
+        Container(
+          padding: const EdgeInsets.all(12),
+          color: Colors.white,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final line in job.lines)
+                Text(
+                  line,
+                  style: const TextStyle(
+                    color: Colors.black,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+              if (job.sample == LabSample.delivery ||
+                  job.sample == LabSample.qr)
+                const Text(
+                  'QR payload: $labQr',
+                  style: TextStyle(color: Colors.black),
+                ),
+              if (job.sample == LabSample.product ||
+                  job.sample == LabSample.barcode)
+                const Text(
+                  'Code 128 payload: $labBarcode',
+                  style: TextStyle(color: Colors.black),
+                ),
+            ],
+          ),
+        ),
+        ExpansionTile(
+          title: const Text('Exact byte stream (hex)'),
+          children: [
+            SelectableText(
+              job.hex,
+              style: const TextStyle(fontFamily: 'monospace'),
+            ),
+            TextButton(
+              onPressed: () =>
+                  unawaited(Clipboard.setData(ClipboardData(text: job.hex))),
+              child: const Text('Copy all bytes'),
+            ),
+          ],
+        ),
+      ],
+      const Text(
+        'Select the language documented for your printer. Native barcode, QR, fonts, media and cutter features vary by firmware. Labels require matching media and dot pitch; do not use an unknown protocol.',
+      ),
+      if (_protocol != LabProtocol.escPos)
+        const Text(
+          'Label fixtures are 48 mm wide at nominal 203 dpi; TSPL uses a 2 mm gap, CPCL/ZPL use configured stock. Long sample needs 120 mm stock.',
+        ),
+    ]);
+  }
+
+  Widget _resultPanel() => _section('3. Send one test job', [
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
+            'I have checked the selected printer, language and loaded media.',
+          ),
+          value: _approved,
+          onChanged: _busy || _preparing || _job == null || !_ready
+              ? null
+              : (value) => setState(() => _approved = value ?? false),
+        ),
+        FilledButton.icon(
+          icon: const Icon(Icons.print),
+          onPressed: _busy || !_ready || !_approved || _job == null
+              ? null
+              : () => unawaited(_send()),
+          label: const Text('Send prepared bytes'),
+        ),
+        if (_protocol == LabProtocol.escPos)
+          ExpansionTile(
+            title: const Text('Separate widget API test'),
+            subtitle: const Text(
+              'Uses the sample receipt below, not the prepared raw bytes. Byte count depends on runtime rasterization.',
+            ),
+            children: [
+              const WidgetReceipt(),
+              _action(
+                'Send widget test',
+                _ready && _approved && _job != null
+                    ? () => unawaited(_send(widgetApi: true))
+                    : null,
+              ),
+            ],
+          ),
+        if (_lastResult != null)
+          SelectableText(
+            _lastResult!,
+            style: Theme.of(context).textTheme.bodyLarge,
+          ),
+        const Text(
+          'An accepted transfer is not proof that paper printed. Check the physical result and scan the printed barcode / QR. A failed or uncertain transfer never retries automatically.',
+        ),
+      ]);
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Thermal Print Lab')),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1080),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final wide = constraints.maxWidth >= 820;
+                  return SingleChildScrollView(
+                    padding: const EdgeInsets.all(12),
+                    child: wide
+                        ? Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: _devicesPanel()),
+                              const SizedBox(width: 16),
+                              Expanded(
+                                child: Column(
+                                  children: [_jobPanel(), _resultPanel()],
+                                ),
+                              ),
+                            ],
+                          )
+                        : Column(
+                            children: [
+                              _devicesPanel(),
+                              _jobPanel(),
+                              _resultPanel(),
+                            ],
+                          ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+class WidgetReceipt extends StatelessWidget {
+  const WidgetReceipt({super.key});
+  @override
+  Widget build(BuildContext context) => Material(
+        color: Colors.white,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: const Padding(
+            padding: EdgeInsets.all(12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'WIDGET TEST',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.black,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Divider(color: Colors.black),
+                Text(
+                  'Apple              1.00\nBanana             0.50\nTOTAL              1.50',
+                  style:
+                      TextStyle(color: Colors.black, fontFamily: 'monospace'),
+                ),
+                Text(
+                  'DEMO - NOT A SALE',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.black),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
 }
