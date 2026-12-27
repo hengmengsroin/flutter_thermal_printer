@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/widgets.dart';
 import 'package:image/image.dart' as img;
 import 'package:screenshot/screenshot.dart';
@@ -105,7 +106,28 @@ class FlutterThermalPrinter {
     chunkSize: chunkSize,
   );
 
-  /// Get available printers. NETWORK includes installed macOS and Windows
+  /// Whether the browser exposes WebUSB in this secure context.
+  bool get isWebUsbSupported => PrinterManager.instance.isWebUsbSupported;
+
+  /// Selects one authorized USB printer after an explicit browser user gesture.
+  Future<Printer?> requestWebUsbPrinter() =>
+      PrinterManager.instance.requestWebUsbPrinter();
+
+  /// Selects one Web Bluetooth printer after an explicit browser user gesture.
+  ///
+  /// The caller supplies the printer's documented service UUID and, when
+  /// necessary, write characteristic UUID. Browser device IDs are session
+  /// identities; select the printer again after reloading the application.
+  Future<Printer?> requestWebBluetoothPrinter({
+    required String serviceUuid,
+    String? writeCharacteristicUuid,
+  }) => PrinterManager.instance.requestWebBluetoothPrinter(
+    serviceUuid: serviceUuid,
+    writeCharacteristicUuid: writeCharacteristicUuid,
+  );
+
+  /// Get available printers. On Web this lists selected BLE and authorized USB printers.
+  /// NETWORK includes installed macOS and Windows
   /// print queues; it does not scan the LAN for uninstalled printers or imply
   /// ESC/POS support.
   Future<void> getPrinters({
@@ -293,7 +315,8 @@ class FlutterThermalPrinter {
 
     // Spooler queues take the whole raster as one image command.
     final raster =
-        (Platform.isMacOS || Platform.isWindows) &&
+        !kIsWeb &&
+            (Platform.isMacOS || Platform.isWindows) &&
             (printer.isSystemPrinter ||
                 printer.connectionType == ConnectionType.USB)
         ? ticket.imageRaster(imagebytes)

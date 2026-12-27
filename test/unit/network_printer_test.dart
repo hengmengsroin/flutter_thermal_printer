@@ -1,10 +1,19 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_thermal_printer/network/network_print_result.dart';
 import 'package:flutter_thermal_printer/network/network_printer.dart';
+
+// The worker returns without keeping any Dart-level resources. Its exit port
+// proves the actual raw socket has been released, not just _isConnected.
+Future<void> _printOnceInIsolate((int, SendPort) data) async {
+  final printer = FlutterThermalPrinterNetwork('127.0.0.1', port: data.$1);
+  final result = await printer.printTicket([1, 2, 3]);
+  data.$2.send(result == NetworkPrintResult.success);
+}
 
 void main() {
   group('FlutterThermalPrinterNetwork', () {
@@ -246,6 +255,52 @@ void main() {
         final tickets = await Future.wait(received);
         expect(tickets, [List.filled(50000, 1), List.filled(50000, 2)]);
       });
+
+      test(
+        'disconnect releases the socket even when the peer holds its output open',
+        () async {
+          final server = await ServerSocket.bind(
+            InternetAddress.loopbackIPv4,
+            0,
+          );
+          final clients = <Socket>[];
+          final received = Completer<List<int>>();
+          server.listen((client) {
+            clients.add(client);
+            // Read the writer's EOF, but deliberately keep our sending half open.
+            received.complete(
+              client.fold<List<int>>([], (all, chunk) => all..addAll(chunk)),
+            );
+          });
+          final result = ReceivePort();
+          final exited = ReceivePort();
+          final isolate = await Isolate.spawn(_printOnceInIsolate, (
+            server.port,
+            result.sendPort,
+          ), onExit: exited.sendPort);
+          addTearDown(() async {
+            isolate.kill(priority: Isolate.immediate);
+            result.close();
+            exited.close();
+            for (final client in clients) {
+              client.destroy();
+            }
+            await server.close();
+          });
+          expect(
+            await result.first.timeout(const Duration(seconds: 5)),
+            isTrue,
+          );
+          expect(await received.future.timeout(const Duration(seconds: 5)), [
+            1,
+            2,
+            3,
+          ]);
+          // Before this fix the write sink closed, but the read-side native
+          // socket held the worker isolate alive until killed by teardown.
+          await exited.first.timeout(const Duration(seconds: 5));
+        },
+      );
 
       test('reports a refused connection as not connected', () async {
         final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);

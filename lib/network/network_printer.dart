@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 import 'network_print_result.dart';
 
 /// Optimized network thermal printer with improved connection management
@@ -25,6 +28,9 @@ class FlutterThermalPrinterNetwork {
 
   /// Connect to network printer with improved error handling
   Future<NetworkPrintResult> connect({Duration? timeout}) async {
+    if (kIsWeb) {
+      return NetworkPrintResult.unsupported;
+    }
     if (_isConnected && _socket != null) {
       return NetworkPrintResult.success;
     }
@@ -58,6 +64,9 @@ class FlutterThermalPrinterNetwork {
     List<int> data, {
     bool isDisconnect = true,
   }) {
+    if (kIsWeb) {
+      return Future.value(NetworkPrintResult.unsupported);
+    }
     final job = _printQueue.then(
       (_) => _printTicket(data, isDisconnect: isDisconnect),
     );
@@ -103,13 +112,14 @@ class FlutterThermalPrinterNetwork {
 
   /// Disconnect with proper resource cleanup
   Future<NetworkPrintResult> disconnect({Duration? timeout}) async {
+    final socket = _socket;
+    _socket = null;
+    _isConnected = false;
     try {
-      if (_socket != null) {
-        await _socket!.flush().timeout(_writeTimeout);
-        await _socket!.close().timeout(_writeTimeout);
-        _socket = null;
+      if (socket != null) {
+        await socket.flush().timeout(_writeTimeout);
+        await socket.close().timeout(_writeTimeout);
       }
-      _isConnected = false;
 
       if (timeout != null) {
         await Future<void>.delayed(timeout);
@@ -117,8 +127,13 @@ class FlutterThermalPrinterNetwork {
 
       return NetworkPrintResult.success;
     } catch (e) {
-      _drop();
       return NetworkPrintResult.success; // Still consider it successful cleanup
+    } finally {
+      // Socket.close closes only the sending half. A printer may leave its
+      // receiving connection open indefinitely. Dispose both halves after the
+      // graceful flush/close, even if cleanup timed out. Do not touch a newer
+      // socket if the caller connected again while this one was closing.
+      socket?.destroy();
     }
   }
 
