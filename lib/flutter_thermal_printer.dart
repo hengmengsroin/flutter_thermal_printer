@@ -106,6 +106,13 @@ class FlutterThermalPrinter {
     chunkSize: chunkSize,
   );
 
+  /// Whether the browser exposes WebUSB in this secure context.
+  bool get isWebUsbSupported => PrinterManager.instance.isWebUsbSupported;
+
+  /// Selects one authorized USB printer after an explicit browser user gesture.
+  Future<Printer?> requestWebUsbPrinter() =>
+      PrinterManager.instance.requestWebUsbPrinter();
+
   /// Selects one Web Bluetooth printer after an explicit browser user gesture.
   ///
   /// The caller supplies the printer's documented service UUID and, when
@@ -119,7 +126,7 @@ class FlutterThermalPrinter {
     writeCharacteristicUuid: writeCharacteristicUuid,
   );
 
-  /// Get available printers. On Web this only lists session-selected printers.
+  /// Get available printers. On Web this lists selected BLE and authorized USB printers.
   /// NETWORK includes installed macOS and Windows
   /// print queues; it does not scan the LAN for uninstalled printers or imply
   /// ESC/POS support.

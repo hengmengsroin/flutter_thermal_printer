@@ -187,14 +187,25 @@ void main() {
   });
 
   test(
-    'lost acknowledgment does not resend; later explicit job works',
+    'lost acknowledgment quarantines old session until explicit reconnect',
     () async {
       final printer = await select();
       expect(await thermal.connect(printer), isTrue);
-      ble.failWrite = true;
-      expect(await thermal.printData(printer, List.filled(45, 9)), isFalse);
+      ble
+        ..firstWriteStarted = Completer<void>()
+        ..firstWriteGate = Completer<void>()
+        ..failWrite = true;
+      final uncertain = thermal.printData(printer, List.filled(45, 9));
+      await ble.firstWriteStarted!.future;
+      final queued = thermal.printData(printer, [7]);
+      ble.firstWriteGate!.complete();
+      expect(await uncertain, isFalse);
+      expect(await queued, isFalse);
       expect(ble.writes.map((value) => value.length), [20]);
       ble.failWrite = false;
+      expect(await thermal.printData(printer, [8]), isFalse);
+      expect(ble.writes, hasLength(1));
+      expect(await thermal.connect(printer), isTrue);
       expect(await thermal.printData(printer, [8]), isTrue);
       expect(ble.writes.last, [8]);
     },

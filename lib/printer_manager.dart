@@ -16,6 +16,7 @@ import 'network/network_print_result.dart';
 import 'network/network_printer.dart';
 import 'utils/ble_config.dart';
 import 'utils/printer.dart';
+import 'web/web_usb_printer.dart';
 
 /// Universal printer manager for all platforms
 /// Handles BLE and USB printer discovery and operations using universal_ble for all platforms
@@ -64,8 +65,48 @@ class PrinterManager {
   final Map<String, ({String service, String? characteristic})>
   _webBleSelections = {};
   final Map<String, int> _webBleConnectionGenerations = {};
+  final Set<String> _webBleUncertain = {};
+  final Set<String> _webBleRecovering = {};
   bool _webBleChooserPending = false;
   int _webBleChooserGeneration = 0;
+  int _webUsbChooserGeneration = 0;
+
+  bool get isWebUsbSupported =>
+      kIsWeb && WebUsbPrinterTransport.instance.isSupported;
+
+  bool _isWebUsb(Printer printer) =>
+      kIsWeb &&
+      !printer.isSystemPrinter &&
+      printer.connectionType == ConnectionType.USB;
+
+  /// Opens the browser's USB printer chooser on an explicit user gesture.
+  Future<Printer?> requestWebUsbPrinter() async {
+    if (!isWebUsbSupported) {
+      throw UnsupportedError(
+        'WebUSB requires a supported browser and secure context',
+      );
+    }
+    final generation = _webUsbChooserGeneration;
+    final printer = await WebUsbPrinterTransport.instance.requestPrinter();
+    if (generation != _webUsbChooserGeneration || printer == null) {
+      return null;
+    }
+    _updateOrAddPrinter(printer);
+    return printer;
+  }
+
+  void _updateWebUsbState(Printer printer, bool connected) {
+    final index = _devices.indexWhere(
+      (candidate) =>
+          candidate.connectionType == ConnectionType.USB &&
+          candidate.address == printer.address &&
+          candidate.vendorId == printer.vendorId &&
+          candidate.productId == printer.productId,
+    );
+    if (index >= 0) {
+      _updateOrAddPrinter(_devices[index].copyWith(isConnected: connected));
+    }
+  }
 
   /// Must be invoked directly from a user gesture on a secure browser origin.
   /// Pass the printer's documented GATT service and (if not unique) writable
@@ -197,6 +238,13 @@ class PrinterManager {
       if (stopBle) {
         _webBleChooserGeneration++;
       }
+      if (stopUsb) {
+        _webUsbChooserGeneration++;
+        _queueScanGeneration++;
+        final pending = _usbSubscription;
+        _usbSubscription = null;
+        await pending?.cancel();
+      }
       return;
     }
     try {
@@ -243,6 +291,14 @@ class PrinterManager {
     @Deprecated('Use connectionTimeout instead.')
     Duration? connectionStabilizationDelay,
   }) async {
+    if (_isWebUsb(device)) {
+      final connected = await WebUsbPrinterTransport.instance.connect(device);
+      _updateWebUsbState(
+        device,
+        await WebUsbPrinterTransport.instance.isConnected(device),
+      );
+      return connected;
+    }
     if (kIsWeb && !_isSupportedWebPrinter(device)) {
       return false;
     }
@@ -267,6 +323,26 @@ class PrinterManager {
         }
         final address = device.address!;
         _ensureBleConnectionListener(address, fallbackName: device.name);
+
+        if (kIsWeb && _webBleUncertain.contains(address)) {
+          // A failed write may have reached the printer. Only an explicit
+          // connection action may tear down the uncertain old session.
+          if (!_webBleRecovering.add(address)) {
+            return false;
+          }
+          try {
+            await device.disconnect(
+              timeout: connectionTimeout ?? bleConfig.connectionTimeout,
+            );
+            if (await UniversalBle.getConnectionState(address) !=
+                BleConnectionState.disconnected) {
+              return false;
+            }
+            _webBleUncertain.remove(address);
+          } finally {
+            _webBleRecovering.remove(address);
+          }
+        }
 
         final isConnected = await _isBleDeviceConnected(address);
         if (isConnected) {
@@ -296,6 +372,9 @@ class PrinterManager {
 
   /// Check if a device is connected
   Future<bool> isConnected(Printer device) async {
+    if (_isWebUsb(device)) {
+      return WebUsbPrinterTransport.instance.isConnected(device);
+    }
     if (kIsWeb && !_isSupportedWebPrinter(device)) {
       return false;
     }
@@ -324,6 +403,14 @@ class PrinterManager {
 
   /// Disconnect from a printer device
   Future<void> disconnect(Printer device) async {
+    if (_isWebUsb(device)) {
+      await WebUsbPrinterTransport.instance.disconnect(device);
+      _updateWebUsbState(
+        device,
+        await WebUsbPrinterTransport.instance.isConnected(device),
+      );
+      return;
+    }
     if (kIsWeb) {
       if (!_isSupportedWebPrinter(device)) {
         return;
@@ -336,7 +423,15 @@ class PrinterManager {
       try {
         if (device.address != null) {
           _bleWriteTargets.remove(device.address);
-          await device.disconnect();
+          if (kIsWeb) {
+            await device.disconnect(timeout: bleConfig.connectionTimeout);
+            if (await UniversalBle.getConnectionState(device.address!) ==
+                BleConnectionState.disconnected) {
+              _webBleUncertain.remove(device.address);
+            }
+          } else {
+            await device.disconnect();
+          }
           _updateBleConnectionState(
             device.address!,
             false,
@@ -373,9 +468,20 @@ class PrinterManager {
     if (chunkSize != null && chunkSize < 1) {
       throw ArgumentError.value(chunkSize, 'chunkSize', 'must be at least 1');
     }
+    if (_isWebUsb(printer)) {
+      // The USB transport owns immutable job bytes, admission and its
+      // serial queue. Do not wrap it in a second queue or retry failures.
+      final transport = WebUsbPrinterTransport.instance;
+      final success = await transport.printData(printer, bytes);
+      if (!success) {
+        _updateWebUsbState(printer, await transport.isConnected(printer));
+      }
+      return success;
+    }
     if (kIsWeb &&
         (!_isSupportedWebPrinter(printer) ||
             _findBlePrinter(printer.address!)?.isConnected != true ||
+            _webBleUncertain.contains(printer.address) ||
             bytes.isEmpty)) {
       return false;
     }
@@ -450,6 +556,7 @@ class PrinterManager {
         return false;
       }
     } else if (printer.connectionType == ConnectionType.BLE) {
+      var attemptedWrite = false;
       try {
         if (kIsWeb && !await _isBleDeviceConnected(printer.address!)) {
           return false;
@@ -472,6 +579,7 @@ class PrinterManager {
                   (_webBleConnectionGenerations[printer.address] ?? 0)) {
             return false;
           }
+          attemptedWrite = true;
           await target.characteristic.write(
             Uint8List.fromList(chunk),
             withResponse:
@@ -490,6 +598,16 @@ class PrinterManager {
             webGeneration ==
                 (_webBleConnectionGenerations[printer.address] ?? 0);
       } catch (e) {
+        // An uncertain browser write invalidates its session, not other
+        // printers or newer connections. No automatic retransmission.
+        if (kIsWeb &&
+            attemptedWrite &&
+            webGeneration ==
+                (_webBleConnectionGenerations[printer.address] ?? 0)) {
+          final address = printer.address!;
+          _webBleUncertain.add(address);
+          _updateBleConnectionState(address, false, fallbackName: printer.name);
+        }
         // Negotiate again next time in case the connection changed under us.
         _bleWriteTargets.remove(printer.address);
         log('Failed to print data to device $e');
@@ -612,10 +730,35 @@ class PrinterManager {
     }
     _scanConnectionTypes = connectionTypes.toSet();
     if (kIsWeb) {
-      // Web Bluetooth has no background scan or system-device enumeration.
-      // Re-emit only devices explicitly selected through the browser chooser.
-      await _syncKnownBleConnectionStates();
-      sortDevices();
+      final generation = ++_queueScanGeneration;
+      final previous = _usbSubscription;
+      _usbSubscription = null;
+      await previous?.cancel();
+      if (generation != _queueScanGeneration) {
+        return;
+      }
+      if (connectionTypes.contains(ConnectionType.USB) && isWebUsbSupported) {
+        // USB enumeration returns only already-authorized printer devices.
+        // A refresh never invokes a chooser or connects/prints automatically.
+        await _pollPrinters(
+          refreshDuration,
+          WebUsbPrinterTransport.instance.getPrinters,
+        );
+      } else if (!isWebUsbSupported) {
+        _devices.removeWhere(
+          (printer) => printer.connectionType == ConnectionType.USB,
+        );
+      }
+      if (generation != _queueScanGeneration) {
+        return;
+      }
+      // BLE has no background scan or system-device enumeration on web.
+      if (connectionTypes.contains(ConnectionType.BLE)) {
+        await _syncKnownBleConnectionStates();
+      }
+      if (generation == _queueScanGeneration) {
+        sortDevices();
+      }
       return;
     }
     _queueScanGeneration++;
@@ -851,6 +994,9 @@ class PrinterManager {
   }
 
   Future<bool> _isBleDeviceConnected(String deviceId) async {
+    if (kIsWeb && _webBleUncertain.contains(deviceId)) {
+      return false;
+    }
     try {
       return await UniversalBle.getConnectionState(deviceId) ==
           BleConnectionState.connected;
@@ -993,6 +1139,9 @@ class PrinterManager {
     bool isConnected, {
     String? fallbackName,
   }) {
+    if (kIsWeb && isConnected && _webBleUncertain.contains(deviceId)) {
+      return;
+    }
     if (!isConnected) {
       if (kIsWeb) {
         _webBleConnectionGenerations[deviceId] =

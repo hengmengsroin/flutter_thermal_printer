@@ -41,13 +41,13 @@ class _MyAppState extends State<MyApp> {
     await _devicesStreamSubscription?.cancel();
     _devicesStreamSubscription = _flutterThermalPrinterPlugin.devicesStream
         .listen((List<Printer> event) {
-          setState(() {
-            printers = event;
-            printers.removeWhere(
-              (element) => element.name == null || element.name == '',
-            );
-          });
-        });
+      setState(() {
+        printers = event;
+        printers.removeWhere(
+          (element) => element.name == null || element.name == '',
+        );
+      });
+    });
     await _flutterThermalPrinterPlugin.getPrinters(
       connectionTypes: [
         ConnectionType.USB,
@@ -68,13 +68,13 @@ class _MyAppState extends State<MyApp> {
       _webStatus = null;
     });
     try {
-      final printer = await _flutterThermalPrinterPlugin
-          .requestWebBluetoothPrinter(
-            serviceUuid: _webService.trim(),
-            writeCharacteristicUuid: _webCharacteristic.trim().isEmpty
-                ? null
-                : _webCharacteristic.trim(),
-          );
+      final printer =
+          await _flutterThermalPrinterPlugin.requestWebBluetoothPrinter(
+        serviceUuid: _webService.trim(),
+        writeCharacteristicUuid: _webCharacteristic.trim().isEmpty
+            ? null
+            : _webCharacteristic.trim(),
+      );
       if (!mounted) return;
       setState(
         () => _webStatus = printer == null
@@ -84,6 +84,25 @@ class _MyAppState extends State<MyApp> {
     } catch (e) {
       if (mounted)
         setState(() => _webStatus = 'Bluetooth selection failed: $e');
+    } finally {
+      if (mounted) setState(() => _webChoosing = false);
+    }
+  }
+
+  Future<void> chooseWebUsbPrinter() async {
+    if (_webChoosing) return;
+    setState(() {
+      _webChoosing = true;
+      _webStatus = null;
+    });
+    try {
+      final printer = await _flutterThermalPrinterPlugin.requestWebUsbPrinter();
+      if (!mounted) return;
+      setState(() => _webStatus = printer == null
+          ? 'No USB printer selected.'
+          : 'Selected ${printer.name}. Tap it to connect.');
+    } catch (e) {
+      if (mounted) setState(() => _webStatus = 'USB selection failed: $e');
     } finally {
       if (mounted) setState(() => _webChoosing = false);
     }
@@ -157,10 +176,10 @@ class _MyAppState extends State<MyApp> {
                           if (context.mounted) {
                             bytes = await FlutterThermalPrinter.instance
                                 .screenShotWidget(
-                                  context,
-                                  generator: generator,
-                                  widget: receiptWidget("Network"),
-                                );
+                              context,
+                              generator: generator,
+                              widget: receiptWidget("Network"),
+                            );
                             bytes += generator.cut();
                             await service.printTicket(bytes);
                           }
@@ -207,6 +226,13 @@ class _MyAppState extends State<MyApp> {
                   onPressed: _webChoosing ? null : chooseWebBluetoothPrinter,
                   child: const Text('Choose Bluetooth printer'),
                 ),
+                if (_flutterThermalPrinterPlugin.isWebUsbSupported)
+                  ElevatedButton(
+                    onPressed: _webChoosing ? null : chooseWebUsbPrinter,
+                    child: const Text('Choose USB printer'),
+                  )
+                else
+                  const Text('WebUSB unavailable in this browser.'),
                 if (_webStatus != null) Text(_webStatus!),
               ],
               const SizedBox(height: 12),
@@ -273,7 +299,8 @@ class _MyAppState extends State<MyApp> {
                           //   longData: true,
                           // );
 
-                          await _flutterThermalPrinterPlugin.printWidget(
+                          final delivered =
+                              await _flutterThermalPrinterPlugin.printWidget(
                             context,
                             cutAfterPrinted: true,
                             printer: printers[index],
@@ -281,6 +308,11 @@ class _MyAppState extends State<MyApp> {
                               printers[index].connectionTypeString,
                             ),
                           );
+                          if (kIsWeb && mounted) {
+                            setState(() => _webStatus = delivered
+                                ? 'Transfer accepted. Check the printer output.'
+                                : 'Transfer incomplete or uncertain. Check the printer before retrying.');
+                          }
                         },
                       ),
                     );

@@ -16,7 +16,7 @@ If you find this project helpful and want to support its development, you can bu
 | Connection                          | Android | iOS | macOS | Windows | Web |
 | ----------------------------------- | :-----: | :-: | :---: | :-----: | :-: |
 | Bluetooth Low Energy                | ✅      | ✅  | ✅    | ✅      | Experimental ² |
-| USB                                 | ✅      |     | ✅ ¹  | ✅ ¹    | |
+| USB                                 | ✅      |     | ✅ ¹  | ✅ ¹    | Experimental ³ |
 | Network (raw TCP, port 9100)        | ✅      | ✅  | ✅    | ✅      | |
 | Installed network print queues      |         |     | ✅ ¹  | ✅ ¹    | |
 
@@ -88,7 +88,7 @@ Add the same `NSBluetoothAlwaysUsageDescription` key to
 
 Install the printer in Windows with its driver. Nothing else is needed.
 
-### Web (² experimental)
+### Web (²/³ experimental)
 
 - Use HTTPS or a secure localhost origin, with the browser's Web Bluetooth
   API available (for example supported Chrome/Edge platforms). Safari on iOS
@@ -104,7 +104,8 @@ Install the printer in Windows with its driver. Nothing else is needed.
 - The standard `connect`, `disconnect`, `printData` and `printWidget` API
   applies to a selected BLE printer. Default chunks are 20 bytes because Web
   Bluetooth does not expose MTU negotiation; override only with a tested
-  value (maximum 512). A failed or uncertain transfer is not retried.
+  value (maximum 512). A failed or uncertain transfer is not retried. After an uncertain write,
+  explicitly reconnect before submitting a new job.
 
 ```dart
 // In the onPressed of an Add Bluetooth Printer button:
@@ -122,6 +123,30 @@ Handle picker cancellation and unsupported browser errors in your UI. The
 browser controls permission delegation in embedded contexts. See the
 [Chrome Web Bluetooth guide](https://developer.chrome.com/docs/capabilities/bluetooth).
 Physical browser/printer interoperability is not implied by virtual tests.
+
+#### WebUSB (³ experimental)
+
+- In compatible Chromium-based browsers on secure origins, use
+  `thermal.isWebUsbSupported` before showing a USB chooser button.
+- From that button's onPressed, call `thermal.requestWebUsbPrinter()`.
+  The browser grants access only to the selected device. The plugin accepts
+  an unambiguous standard USB Printer Class (0x07) bulk OUT interface; vendor
+  specific devices or an interface already claimed by an OS driver may be
+  unavailable. Do not change OS drivers automatically.
+- `getPrinters()` lists authorized USB printer devices without prompting.
+  Call `connect(printer)`, `printData(printer, preparedBytes)`, and
+  `disconnect(printer)` as on native platforms. USB write chunks are managed
+  by the transport; BLE chunk options do not affect USB.
+- A serial-number-backed address may persist with browser consent; a device
+  without a unique serial has a temporary session address. Re-select and
+  connect if necessary after reload or unplugging.
+- Failed, partial, or timed-out transfers can be physically uncertain.
+  Never auto-retry a print. Check output, explicitly reconnect and submit a
+  new job only when needed.
+
+See the [Chrome WebUSB guide](https://developer.chrome.com/docs/capabilities/usb).
+The OS system print dialog or native app remains the fallback for incompatible
+devices/browsers. Raw TCP/9100 is unsupported directly from browser JavaScript.
 
 ## Quick start
 
