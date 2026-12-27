@@ -107,12 +107,12 @@ class _BrowserBle extends FakeBlePlatform {
     expect(characteristic, FakeBlePlatform.characteristicId);
     modes.add(bleOutputProperty);
     writes.add(value);
-    if (failWrite) {
-      throw StateError('Lost browser transfer acknowledgment');
-    }
     if (firstWriteGate != null && !firstWriteStarted!.isCompleted) {
       firstWriteStarted!.complete();
       await firstWriteGate!.future;
+    }
+    if (failWrite) {
+      throw StateError('Lost browser transfer acknowledgment');
     }
   }
 }
