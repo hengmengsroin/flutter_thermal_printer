@@ -9,6 +9,8 @@ class FakeTransport implements LabTransport {
   FakeTransport({
     this.accepted = true,
     this.webBleStage = WebBluetoothConnectionStage.ready,
+    this.remembered = false,
+    this.rejectRemembered = false,
     ConnectionType type = ConnectionType.USB,
   }) : printer = Printer(
          address: 'synthetic',
@@ -16,6 +18,10 @@ class FakeTransport implements LabTransport {
          connectionType: type,
        );
   final bool accepted;
+  bool remembered;
+  final bool rejectRemembered;
+  int remembers = 0;
+  int forgets = 0;
   final WebBluetoothConnectionStage webBleStage;
   final Printer printer;
   int choices = 0;
@@ -59,11 +65,18 @@ class FakeTransport implements LabTransport {
     Printer printer,
   ) async {
     connections++;
+    if (rejectRemembered) remembered = false;
     return WebBluetoothConnectionDiagnostic(
-      webBleStage,
+      rejectRemembered ? WebBluetoothConnectionStage.profileNotAvailable : webBleStage,
+      rememberedProfileRejected: rejectRemembered,
       requestedServices: ['0000ff00-0000-1000-8000-00805f9b34fb'],
       matchedTargets:
-          webBleStage == WebBluetoothConnectionStage.ambiguousWritableTarget
+          rejectRemembered ? const [
+            WebBluetoothGattTarget(
+              '000018f0-0000-1000-8000-00805f9b34fb',
+              '00002af1-0000-1000-8000-00805f9b34fb',
+            ),
+          ] : webBleStage == WebBluetoothConnectionStage.ambiguousWritableTarget
           ? const [
               WebBluetoothGattTarget(
                 '000018f0-0000-1000-8000-00805f9b34fb',
@@ -88,6 +101,20 @@ class FakeTransport implements LabTransport {
     return WebBluetoothConnectionDiagnostic(WebBluetoothConnectionStage.ready);
   }
 
+  @override
+  bool hasRememberedBluetoothProfile(Printer printer) => remembered;
+  @override
+  ProfileSaveResult rememberBluetoothProfile(Printer printer) {
+    remembers++;
+    remembered = true;
+    return ProfileSaveResult.saved;
+  }
+  @override
+  bool forgetBluetoothProfile(Printer printer) {
+    forgets++;
+    remembered = false;
+    return true;
+  }
   @override
   Future<void> disconnect(Printer printer) async {}
   @override
@@ -158,6 +185,8 @@ void main() {
     );
     expect(button.onPressed, isNull);
     expect(fake.widgetSends, 0);
+    expect(find.text('Remember working profile'), findsNothing);
+    expect(fake.remembers, 0);
     expect(tester.takeException(), isNull);
   });
 
@@ -262,6 +291,83 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('remember requires physical confirmation and supports forget',
+      (tester) async {
+    await tester.runAsync(CapabilityProfile.load);
+    final fake = FakeTransport(type: ConnectionType.BLE);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MyApp(transport: fake, web: true));
+    await tester.pumpAndSettle();
+    await tap(tester, 'Scan Bluetooth');
+    await tap(tester, 'Connect');
+    expect(find.text('Remember working profile'), findsNothing);
+    final confirmation = find.byType(CheckboxListTile);
+    await tester.ensureVisible(confirmation);
+    await tester.tap(confirmation);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Send prepared bytes');
+    expect(fake.sends, 1);
+    await tap(tester, 'Remember working profile');
+    expect(find.text('Did the printer print correctly?'), findsOneWidget);
+    await tap(tester, 'Cancel');
+    expect(fake.remembers, 0);
+    await tap(tester, 'Remember working profile');
+    await tap(tester, 'Yes, remember profile');
+    expect(fake.remembers, 1);
+    expect(fake.sends, 1);
+    expect(find.text('Remembered Bluetooth profile'), findsOneWidget);
+    await tap(tester, 'Forget profile');
+    expect(fake.forgets, 1);
+    expect(find.text('Remembered Bluetooth profile'), findsNothing);
+    expect(fake.sends, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('failed BLE transfer never offers remember', (tester) async {
+    await tester.runAsync(CapabilityProfile.load);
+    final fake = FakeTransport(type: ConnectionType.BLE, accepted: false);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MyApp(transport: fake, web: true));
+    await tester.pumpAndSettle();
+    await tap(tester, 'Scan Bluetooth');
+    await tap(tester, 'Connect');
+    final confirmation = find.byType(CheckboxListTile);
+    await tester.ensureVisible(confirmation);
+    await tester.tap(confirmation);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Send prepared bytes');
+    expect(fake.sends, 1);
+    expect(find.text('Remember working profile'), findsNothing);
+    expect(fake.remembers, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('rejected remembered target requires explicit alternative',
+      (tester) async {
+    await tester.runAsync(CapabilityProfile.load);
+    final fake = FakeTransport(type: ConnectionType.BLE,
+        remembered: true, rejectRemembered: true);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MyApp(transport: fake, web: true));
+    await tester.pumpAndSettle();
+    await tap(tester, 'Scan Bluetooth');
+    expect(find.text('Remembered Bluetooth profile'), findsOneWidget);
+    await tap(tester, 'Connect');
+    expect(find.text('Remembered Bluetooth profile'), findsNothing);
+    expect(find.text('Choose Bluetooth print profile'), findsOneWidget);
+    expect(fake.profileSelections, 0);
+    expect(fake.sends, 0);
+    await tap(tester, '000018f0 / 00002af1');
+    await tap(tester, 'Use profile');
+    expect(fake.profileSelections, 1);
+    expect(fake.sends, 0);
+    expect(find.text('Remember working profile'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('native shows TCP and scan choices without starting discovery', (
     tester,

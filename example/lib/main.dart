@@ -7,6 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_thermal_printer/flutter_thermal_printer.dart';
 
 import 'lab_job.dart';
+import 'profile_store.dart';
+
+enum ProfileSaveResult { saved, sessionOnly, rejected }
 
 void main() => runApp(const MyApp());
 
@@ -25,6 +28,9 @@ abstract class LabTransport {
     Printer printer,
     WebBluetoothGattTarget target,
   );
+  bool hasRememberedBluetoothProfile(Printer printer);
+  ProfileSaveResult rememberBluetoothProfile(Printer printer);
+  bool forgetBluetoothProfile(Printer printer);
   Future<void> disconnect(Printer printer);
   Future<bool> send(Printer printer, LabJob job);
   Future<bool> sendWidget(
@@ -37,6 +43,7 @@ abstract class LabTransport {
 
 class PluginLabTransport implements LabTransport {
   final _thermal = FlutterThermalPrinter.instance;
+  final _profiles = ProfileStore();
   @override
   Stream<List<Printer>> get devices => _thermal.devicesStream;
   @override
@@ -45,7 +52,7 @@ class PluginLabTransport implements LabTransport {
   Future<Printer?> chooseUsb() => _thermal.requestWebUsbPrinter();
   @override
   Future<Printer?> chooseBluetooth() =>
-      _thermal.requestWebBluetoothPrinterAuto();
+      _thermal.requestWebBluetoothPrinterAuto(rememberedProfiles: _profiles.profiles);
   @override
   Future<Printer?> chooseManual(String service, String? characteristic) =>
       _thermal.requestWebBluetoothPrinter(
@@ -62,14 +69,39 @@ class PluginLabTransport implements LabTransport {
   @override
   Future<WebBluetoothConnectionDiagnostic> connectWebBluetooth(
     Printer printer,
-  ) =>
-      _thermal.connectWebBluetoothPrinter(printer);
+  ) async {
+    final result = await _thermal.connectWebBluetoothPrinter(printer);
+    if (result.rememberedProfileRejected) {
+      _profiles.forget(printer.address);
+    }
+    return result;
+  }
   @override
   Future<WebBluetoothConnectionDiagnostic> selectWebBluetoothProfile(
     Printer printer,
     WebBluetoothGattTarget target,
   ) =>
       _thermal.selectWebBluetoothPrinterProfile(printer, target);
+  @override
+  bool hasRememberedBluetoothProfile(Printer printer) =>
+      _profiles.contains(printer.address);
+
+  @override
+  ProfileSaveResult rememberBluetoothProfile(Printer printer) {
+    final profile = _thermal.rememberWebBluetoothPrinterProfile(
+      printer, physicalPrintConfirmed: true,
+    );
+    if (profile == null) return ProfileSaveResult.rejected;
+    return _profiles.remember(profile)
+        ? ProfileSaveResult.saved : ProfileSaveResult.sessionOnly;
+  }
+
+  @override
+  bool forgetBluetoothProfile(Printer printer) {
+    _thermal.forgetWebBluetoothPrinterProfile(printer);
+    return _profiles.forget(printer.address);
+  }
+
   @override
   Future<void> disconnect(Printer printer) => _thermal.disconnect(printer);
   @override
@@ -139,11 +171,15 @@ class _PrintLabState extends State<PrintLab> {
   bool _approved = false;
   bool _busy = false;
   bool _profileDialogOpen = false;
+  bool _rememberEligible = false;
   bool _preparing = false;
   int _prepareVersion = 0;
   String _status = 'Select a printer. No job is sent automatically.';
   String? _lastResult;
   WebBluetoothConnectionDiagnostic? _bluetoothDiagnostic;
+
+  bool get _selectedIsWebBle => widget.web &&
+      _selected?.connectionType == ConnectionType.BLE;
 
   String _key(Printer p) =>
       '${p.connectionTypeString}:${p.queueName ?? p.address ?? ''}:${p.vendorId ?? ''}:${p.productId ?? ''}';
@@ -172,6 +208,7 @@ class _PrintLabState extends State<PrintLab> {
           if (matches.first.isConnected == false && _ready) {
             _ready = false;
             _approved = false;
+            _rememberEligible = false;
             _status = 'Printer disconnected. Connect again before sending.';
           }
         }
@@ -245,6 +282,7 @@ class _PrintLabState extends State<PrintLab> {
     _ready = false;
     _approved = false;
     _bluetoothDiagnostic = null;
+    _rememberEligible = false;
     _lastResult = null;
     _status = 'Selected ${printer.name ?? 'printer'}. Connect explicitly.';
   }
@@ -305,6 +343,7 @@ class _PrintLabState extends State<PrintLab> {
   Future<void> _connect() => _perform(() async {
         final selected = _selected;
         if (selected == null) return;
+        setState(() => _rememberEligible = false);
         final watch = Stopwatch()..start();
         final webBle =
             widget.web && selected.connectionType == ConnectionType.BLE;
@@ -316,7 +355,11 @@ class _PrintLabState extends State<PrintLab> {
           _ready = ready;
           _approved = false;
           _bluetoothDiagnostic = diagnostic;
-          _status = diagnostic?.message ??
+          _status = diagnostic?.rememberedProfileRejected == true
+              ? '${diagnostic!.message}\nSaved profile rejected; it was removed from this session. Choose a verified profile again.'
+              : diagnostic?.rememberedProfileReused == true
+              ? '${diagnostic!.message}\nRemembered profile revalidated.'
+              : diagnostic?.message ??
               (ready
                   ? 'Connection ready (${watch.elapsedMilliseconds} ms).'
                   : 'Connection failed. Check the printer and try again.');
@@ -365,6 +408,7 @@ class _PrintLabState extends State<PrintLab> {
       setState(() {
         _ready = diagnostic.ready;
         _approved = false;
+        _rememberEligible = false;
         _status = diagnostic.message;
         _bluetoothDiagnostic = diagnostic;
       });
@@ -378,6 +422,7 @@ class _PrintLabState extends State<PrintLab> {
         setState(() {
           _ready = false;
           _approved = false;
+          _rememberEligible = false;
         });
         await transport.disconnect(selected);
         if (mounted) {
@@ -404,6 +449,7 @@ class _PrintLabState extends State<PrintLab> {
       // background retries, implicit connect, or overlapping lab operations.
       setState(() {
         _approved = false;
+        _rememberEligible = false;
         _lastResult = null;
       });
       final watch = Stopwatch()..start();
@@ -425,7 +471,66 @@ class _PrintLabState extends State<PrintLab> {
             '${watch.elapsedMilliseconds} ms\n$outcome';
         _status = outcome;
         if (!accepted) _ready = false;
+        _rememberEligible = accepted && _ready && _selectedIsWebBle &&
+            _selected != null && _key(_selected!) == _key(printer);
       });
+    });
+  }
+
+  Future<void> _rememberProfile() async {
+    final selected = _selected;
+    if (_busy || _profileDialogOpen || selected == null ||
+        !_selectedIsWebBle || !_ready || !_rememberEligible) return;
+    _profileDialogOpen = true;
+    bool? confirmed;
+    try {
+      confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Did the printer print correctly?'),
+          content: const Text('Inspect the physical paper and scan any barcode or QR. Save this working Bluetooth profile in this browser only if the test printed correctly. No bytes will be sent.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(context, true),
+              child: const Text('Yes, remember profile')),
+          ],
+        ),
+      );
+    } finally {
+      _profileDialogOpen = false;
+    }
+    if (!mounted || confirmed != true || _busy || !_ready ||
+        !_rememberEligible || _selected == null ||
+        _key(_selected!) != _key(selected)) return;
+    // The plugin independently verifies the last successful transmission and
+    // current GATT generation; the UI checkbox alone cannot grant a profile.
+    await _perform(() async {
+      final result = transport.rememberBluetoothProfile(selected);
+      if (!mounted) return;
+      setState(() {
+        _rememberEligible = false;
+        _status = switch (result) {
+          ProfileSaveResult.saved =>
+            'Working profile remembered in this browser. Select the device again and connect to revalidate it.',
+          ProfileSaveResult.sessionOnly =>
+            'Working profile remembered for this session only. Browser storage is unavailable.',
+          ProfileSaveResult.rejected =>
+            'No current verified Bluetooth profile to remember. Connect and run another physical test.',
+        };
+      });
+    });
+  }
+
+  void _forgetProfile() {
+    final selected = _selected;
+    if (_busy || !_selectedIsWebBle || selected == null) return;
+    final persisted = transport.forgetBluetoothProfile(selected);
+    setState(() {
+      _rememberEligible = false;
+      _status = persisted
+          ? 'Remembered Bluetooth profile removed.'
+          : 'Removed for this session. Browser storage is unavailable; clear this site’s data to remove any previously saved profile.';
     });
   }
 
@@ -615,17 +720,25 @@ class _PrintLabState extends State<PrintLab> {
       ),
       if (_busy) const LinearProgressIndicator(),
       Text(_status),
+      if (_selectedIsWebBle && transport.hasRememberedBluetoothProfile(_selected!))
+        Row(children: [
+          const Expanded(child: Text('Remembered Bluetooth profile')),
+          TextButton(onPressed: _busy ? null : _forgetProfile,
+            child: const Text('Forget profile')),
+        ]),
       if (_bluetoothDiagnostic case final diagnostic?)
         ExpansionTile(
           initiallyExpanded: !diagnostic.ready,
           title: const Text('Last Bluetooth GATT diagnostics'),
           subtitle: const Text('UUIDs only; no print bytes or device ID'),
           children: [
-            if (diagnostic.stage ==
-                WebBluetoothConnectionStage.ambiguousWritableTarget) ...[
+            if ((diagnostic.stage ==
+                WebBluetoothConnectionStage.ambiguousWritableTarget ||
+                diagnostic.rememberedProfileRejected) &&
+                diagnostic.matchedTargets.isNotEmpty) ...[
               const Text('Choose Bluetooth print profile'),
               const Text(
-                'Select the physical printer’s intended GATT transport. No profile is selected automatically.',
+                'Select the physical printer’s intended GATT transport. No replacement profile is selected automatically.',
               ),
               for (final target in diagnostic.matchedTargets)
                 Padding(
@@ -825,6 +938,9 @@ class _PrintLabState extends State<PrintLab> {
             _lastResult!,
             style: Theme.of(context).textTheme.bodyLarge,
           ),
+        if (_selectedIsWebBle && _rememberEligible && _ready)
+          _action('Remember working profile',
+              () => unawaited(_rememberProfile())),
         const Text(
           'An accepted transfer is not proof that paper printed. Check the physical result and scan the printed barcode / QR. A failed or uncertain transfer never retries automatically.',
         ),
