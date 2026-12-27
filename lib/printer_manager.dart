@@ -47,15 +47,24 @@ class PrinterManager {
   // Native scanner ownership is separate from explicitly connected printers.
   int _nativeBleScanGeneration = 0;
   int? _nativeBleSyncInProgress;
-  Future<void> _nativeBleScanTail = Future<void>.value();
+  Future<void>? _nativeBleScanTail;
 
   bool _isNativeBleScanCurrent(int generation) =>
       generation == _nativeBleScanGeneration;
 
   Future<void> _queueNativeBleScanOperation(Future<void> Function() operation) {
-    final task = _nativeBleScanTail.then((_) => operation());
+    final previous = _nativeBleScanTail;
+    final task = previous == null
+        ? Future<void>.sync(operation)
+        : previous.then((_) => operation());
     // A failed scan operation must not prevent a later stop or restart.
-    _nativeBleScanTail = task.then<void>((_) {}, onError: (_) {});
+    final tail = task.then<void>((_) {}, onError: (_) {});
+    _nativeBleScanTail = tail;
+    unawaited(tail.then((_) {
+      if (identical(_nativeBleScanTail, tail)) {
+        _nativeBleScanTail = null;
+      }
+    }));
     return task;
   }
   static const Duration _bleStateSyncInterval = Duration(seconds: 3);

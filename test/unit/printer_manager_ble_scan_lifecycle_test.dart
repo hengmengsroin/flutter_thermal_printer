@@ -18,6 +18,7 @@ class _DelayedBle extends FakeBlePlatform {
   Completer<BleConnectionState>? lookupGate;
   final startEntered = Completer<void>();
   Completer<void>? startGate;
+  Completer<void>? _activeStartGate;
   String? advertiseOnStart;
   final scanOperations = <String>[];
   bool scanning = false;
@@ -58,10 +59,23 @@ class _DelayedBle extends FakeBlePlatform {
     final gate = startGate;
     startGate = null;
     if (gate != null) {
+      _activeStartGate = gate;
       startEntered.complete();
-      await gate.future;
+      try {
+        await gate.future;
+      } finally {
+        _activeStartGate = null;
+      }
     }
     scanning = true;
+  }
+
+  void releasePendingStart() {
+    for (final gate in [startGate, _activeStartGate]) {
+      if (gate != null && !gate.isCompleted) {
+        gate.complete();
+      }
+    }
   }
 
   @override
@@ -98,6 +112,8 @@ void main() {
   });
 
   tearDown(() async {
+    // Failed assertions must not leave the controlled native start unresolved.
+    ble.releasePendingStart();
     await manager.stopScan();
     await listener.cancel();
   });
